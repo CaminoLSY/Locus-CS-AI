@@ -1,0 +1,18 @@
+seed: 0
+device: cuda
+grid:
+  B: [1, 4]
+  H: [8]
+  T: [64, 256]
+  DK: [64]
+  DV: [64]
+timing:
+  warmup: 3
+  trials: 5
+methods: [eager_torch, torch_compile, cuda_graph, cuda_fused]
+correctness:
+  enabled: true
+  atol: 1.0e-4
+  rtol: 1.0e-4
+output_dir: results_smoke
+save_figures: true

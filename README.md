@@ -23,6 +23,7 @@
 |---|---|---|
 | [controlled_memory_probes](memory_mechanisms/controlled_memory_probes/) | Key-value overwrite (`K=8`, `d=32`, 3 seeds) | Gated linear attention: stale reads `0.442 → 0.047`, recall `0.817 → 0.974` |
 | [logit_lens_and_attention_diagnostics](inference_interventions/logit_lens_and_attention_diagnostics/) | Qwen2.5-0.5B-Instruct (`n=32`, 8 strengths) | Layer-18 steering: `0.531 → 0.906` at `alpha=0.10` (`KL=0.024`), `1.000` at `alpha=0.25` (`KL=0.153`) |
+| [fused_linear_attention_kernel](memory_mechanisms/fused_linear_attention_kernel/) | Fused CUDA GLA kernel (`H=8`, `B∈{1,4,16}`, `T∈{128,512,2048}`, `DK=DV=64`) | Register-resident CUDA state recurrence vs. eager PyTorch, torch.compile, and CUDA Graph; see benchmark below |
 
 ## Results
 
@@ -45,12 +46,22 @@
 ![Attention diagnostic](inference_interventions/logit_lens_and_attention_diagnostics/results/attention_diagnostic.png)
 *Attention on stale vs. latest value by layer (`n = 32`; ±1.96 SE).*
 
+### Fused CUDA gated linear attention kernel
+
+Single-kernel GLA forward with the state column held in registers (`DK, DV ∈ {64, 128}`), compared with an eager PyTorch timestep loop, `torch.compile`, and a CUDA Graph replay baseline under two separately reported timing modes: `device_resident` (CUDA events, pre-allocated GPU inputs) and `end_to_end_h2d_d2h` (CPU → GPU → CPU round trip, wall clock). CUDA Graph replay removes per-step Python and launch overhead without Triton, so `cuda_fused` vs. `cuda_graph` isolates the remaining benefit of register-resident state (no per-step global read/write of `S_t`). Kernel outputs match the PyTorch reference within `atol = rtol = 1e-4` (worst observed `4.77e-7`). Protocol, correctness tests, and reproduction commands: [memory_mechanisms/fused_linear_attention_kernel/README.md](memory_mechanisms/fused_linear_attention_kernel/README.md).
+
+![CUDA GLA kernel pipeline](assets/cuda-kernel-pipeline.svg)
+*Kernel pipeline: `B·H` blocks, `DV` threads per block, state column `s[DK]` in registers, shared-memory broadcast of `q_t, k_t, g_t`, output on the caller's CUDA stream.*
+
+<!-- BENCHMARK_RESULTS: insert final latency/speedup numbers (including speedup_vs_cuda_graph) and figures from the full four-engine run after `--config configs/full.yaml` completes -->
+
 All tables (per-seed, scaling, layer-wise): [RESULTS.md](RESULTS.md).
 
 ## Data
 
 - [Qwen/Qwen2.5-0.5B-Instruct](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct) (runtime download or local HF cache; weights not included).
 - Synthetic key-value probes (seeded).
+- Synthetic GLA recurrence tensors (seeded; no external dataset).
 
 ## Quick start
 
@@ -62,8 +73,16 @@ cd memory_mechanisms/controlled_memory_probes
 python -m controlled_memory_probes.cli --config configs/smoke.yaml --output results_smoke
 ```
 
+GPU benchmark smoke run for the CUDA kernel study (needs a CUDA GPU and `nvcc >= 12`; see [its README](memory_mechanisms/fused_linear_attention_kernel/README.md)):
+
+```bash
+python -m pip install -e memory_mechanisms/fused_linear_attention_kernel
+cd memory_mechanisms/fused_linear_attention_kernel
+python -m fused_linear_attention_kernel.benchmark --config configs/smoke.yaml --output results_smoke
+```
+
 MIT License ([LICENSE](LICENSE)).
 
 ## 中文
 
-键值覆写探针（`K=8, d=32`）：门控线性注意力旧值误读 0.442 → 0.047、召回 0.817 → 0.974；Qwen2.5-0.5B-Instruct（n=32）第 18 层 steering：alpha=0.10 时冲突准确率 0.531 → 0.906（KL 0.024），alpha=0.25 达 1.000（KL 0.153）。全表见 [RESULTS.md](RESULTS.md)。
+键值覆写探针（`K=8, d=32`）：门控线性注意力旧值误读 0.442 → 0.047、召回 0.817 → 0.974；Qwen2.5-0.5B-Instruct（n=32）第 18 层 steering：alpha=0.10 时冲突准确率 0.531 → 0.906（KL 0.024），alpha=0.25 达 1.000（KL 0.153）。融合 CUDA 门控线性注意力核（`DK, DV ∈ {64, 128}`，状态列常驻寄存器，独立动态库经 ctypes 在当前 CUDA 流上启动）：与 PyTorch 参考在 `atol = rtol = 1e-4` 下对齐（实测最大误差 `4.77e-7`），并以 `device_resident` / `end_to_end_h2d_d2h` 两种计时分别对比 `eager_torch`、`torch_compile`、`cuda_graph` 与 `cuda_fused` 四个引擎；CUDA Graph 回放去除逐步启动开销，因此 `cuda_fused` 相对 `cuda_graph` 的加速（`speedup_vs_cuda_graph`）单独衡量状态常驻寄存器的收益，完整数值待基准运行后补入。全表见 [RESULTS.md](RESULTS.md)。

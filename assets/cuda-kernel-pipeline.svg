@@ -1,0 +1,117 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="600" viewBox="0 0 1280 600" role="img" aria-label="Fused CUDA gated linear attention kernel architecture">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#1B365D"/>
+    </marker>
+    <marker id="arrow-teal" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#2A7B6F"/>
+    </marker>
+    <marker id="arrow-muted" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#64748B"/>
+    </marker>
+  </defs>
+
+  <rect width="1280" height="600" fill="#FFFFFF"/>
+
+  <!-- Title -->
+  <text x="36" y="40" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="23" font-weight="700" letter-spacing="-0.3" fill="#1B365D">Fused CUDA gated linear attention kernel</text>
+  <text x="36" y="66" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" fill="#64748B">memory_mechanisms/fused_linear_attention_kernel · one block per (batch, head) · state column S[:, d_v] resident in registers for all T steps</text>
+
+  <!-- Box 1: GPU inputs -->
+  <rect x="36" y="100" width="232" height="204" rx="10" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.5"/>
+  <path d="M 46 100 H 258 A 10 10 0 0 1 268 110 V 136 H 36 V 110 A 10 10 0 0 1 46 100 Z" fill="#1B365D"/>
+  <text x="50" y="123" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#FFFFFF">1 · GPU inputs (PyTorch)</text>
+  <text x="50" y="162" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="12" fill="#0F172A">q, k, g : (B, H, T, DK)</text>
+  <text x="50" y="184" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="12" fill="#0F172A">v, out : (B, H, T, DV)</text>
+  <text x="50" y="210" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" fill="#334155">float32 · contiguous</text>
+  <text x="50" y="232" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" fill="#334155">g = sigmoid(·) ∈ (0, 1), precomputed</text>
+  <text x="50" y="254" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" fill="#334155">created on caller's CUDA stream</text>
+  <text x="50" y="282" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="11.5" fill="#64748B">DK, DV ∈ {64, 128} · any B, H</text>
+
+  <!-- Arrow 1 -> 2 -->
+  <line x1="270" y1="202" x2="322" y2="202" stroke="#1B365D" stroke-width="2" marker-end="url(#arrow)"/>
+  <text x="296" y="192" text-anchor="middle" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.5" fill="#64748B">data_ptr</text>
+  <text x="296" y="220" text-anchor="middle" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.5" fill="#64748B">stream</text>
+
+  <!-- Box 2: ctypes launcher -->
+  <rect x="326" y="100" width="252" height="204" rx="10" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.5"/>
+  <path d="M 336 100 H 568 A 10 10 0 0 1 578 110 V 136 H 326 V 110 A 10 10 0 0 1 336 100 Z" fill="#1B365D"/>
+  <text x="340" y="123" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#FFFFFF">2 · ctypes launcher</text>
+  <text x="340" y="162" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="11.5" fill="#0F172A">launch_gla(q, k, g, v, out,</text>
+  <text x="340" y="180" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="11.5" fill="#0F172A">      B, H, T, DK, DV, stream)</text>
+  <text x="340" y="208" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" fill="#334155">extern "C" in a standalone library</text>
+  <text x="340" y="230" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" fill="#334155">no PyTorch C++ extension</text>
+  <text x="340" y="252" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" fill="#334155">template dispatch on (DK, DV)</text>
+  <text x="340" y="274" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" fill="#334155">returns cudaGetLastError() code</text>
+  <text x="340" y="294" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="11" fill="#64748B">T = 0 guarded · non-zero → error</text>
+
+  <!-- Arrow 2 -> 3 -->
+  <line x1="580" y1="202" x2="632" y2="202" stroke="#1B365D" stroke-width="2" marker-end="url(#arrow)"/>
+  <text x="606" y="192" text-anchor="middle" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.5" fill="#64748B">launch</text>
+  <text x="606" y="220" text-anchor="middle" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.5" fill="#64748B">B·H × DV</text>
+
+  <!-- Box 3: CUDA kernel -->
+  <rect x="636" y="100" width="420" height="204" rx="10" fill="#FFFFFF" stroke="#1B365D" stroke-width="1.8"/>
+  <path d="M 646 100 H 1046 A 10 10 0 0 1 1056 110 V 136 H 636 V 110 A 10 10 0 0 1 646 100 Z" fill="#1B365D"/>
+  <text x="650" y="123" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#FFFFFF">3 · CUDA kernel gla_kernel&lt;DK, DV&gt;</text>
+  <text x="650" y="156" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" fill="#334155">B·H blocks × DV threads · thread tid owns value channel d_v = tid</text>
+
+  <rect x="650" y="166" width="392" height="40" rx="6" fill="#F0F7F5" stroke="#2A7B6F" stroke-width="1.2"/>
+  <text x="660" y="182" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="700" fill="#2A7B6F">Registers — persistent state column (no HBM traffic)</text>
+  <text x="660" y="198" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="11" fill="#0F172A">float s[DK] = S[:, tid], initialised to 0.0f</text>
+
+  <rect x="650" y="212" width="392" height="40" rx="6" fill="#F4F7FB" stroke="#1B365D" stroke-width="1.2"/>
+  <text x="660" y="228" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="700" fill="#1B365D">Shared memory — per-step broadcast of q, k, g</text>
+  <text x="660" y="244" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="10.5" fill="#0F172A">s_q, s_k, s_g [DK] ← cooperative load; __syncthreads()</text>
+
+  <text x="650" y="270" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="10.5" fill="#0F172A">for t = 0..T−1:</text>
+  <text x="650" y="286" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="10.5" fill="#0F172A">  s ← g·s + k·v_tid ;  o_t = Σ q·s ;  out_t = o_t</text>
+  <text x="650" y="299" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.5" fill="#64748B">each thread reads v_t[tid], writes out_t[tid]; no cross-thread reduction</text>
+
+  <!-- Arrow 3 -> 4 -->
+  <line x1="1058" y1="202" x2="1108" y2="202" stroke="#2A7B6F" stroke-width="2" marker-end="url(#arrow-teal)"/>
+  <text x="1083" y="192" text-anchor="middle" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.5" fill="#64748B">ordered</text>
+  <text x="1083" y="220" text-anchor="middle" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.5" fill="#64748B">stream</text>
+
+  <!-- Box 4: output -->
+  <rect x="1112" y="100" width="132" height="204" rx="10" fill="#FFFFFF" stroke="#2A7B6F" stroke-width="1.5"/>
+  <path d="M 1122 100 H 1234 A 10 10 0 0 1 1244 110 V 136 H 1112 V 110 A 10 10 0 0 1 1122 100 Z" fill="#2A7B6F"/>
+  <text x="1124" y="123" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#FFFFFF">4 · Output</text>
+  <text x="1124" y="162" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="700" fill="#0F172A">out tensor</text>
+  <text x="1124" y="184" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="11" fill="#0F172A">(B, H, T, DV)</text>
+  <text x="1124" y="206" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" fill="#334155">float32</text>
+  <text x="1124" y="226" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" fill="#334155">contiguous</text>
+  <text x="1124" y="252" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">same CUDA</text>
+  <text x="1124" y="268" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">stream as q,k,g</text>
+
+  <!-- Arrow input -> fallback -->
+  <line x1="152" y1="306" x2="152" y2="358" stroke="#2A7B6F" stroke-width="2" marker-end="url(#arrow-teal)"/>
+  <text x="162" y="338" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.5" fill="#64748B">no CUDA GPU or nvcc</text>
+
+  <!-- Fallback box -->
+  <rect x="36" y="362" width="560" height="190" rx="10" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.5"/>
+  <path d="M 46 362 H 586 A 10 10 0 0 1 596 372 V 398 H 36 V 372 A 10 10 0 0 1 46 362 Z" fill="#2A7B6F"/>
+  <text x="50" y="385" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#FFFFFF">Fallback · PyTorch reference (reference.py)</text>
+  <text x="50" y="424" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" fill="#0F172A">gla_reference(q, k, g, v): same recurrence in PyTorch ops, CPU or GPU</text>
+  <text x="50" y="448" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" fill="#334155">numerical oracle for parity tests (atol = rtol = 1e-4) and CPU-only CI</text>
+  <text x="50" y="472" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" fill="#334155">eager benchmark baseline: gla_loop = same math without validation</text>
+  <text x="50" y="500" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="11.5" fill="#1B365D">S_t = g_t ⊙ S_(t−1) + k_t v_tᵀ    ·    o_t = S_tᵀ q_t</text>
+  <text x="50" y="530" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" fill="#64748B">no CUDA toolkit needed; used for non-GPU machines and cross-platform CI</text>
+
+  <!-- Arrow build -> kernel -->
+  <line x1="900" y1="362" x2="900" y2="310" stroke="#64748B" stroke-width="2" marker-end="url(#arrow-muted)"/>
+  <text x="910" y="342" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.5" fill="#64748B">ctypes.CDLL, once per process</text>
+
+  <!-- Build & cache box -->
+  <rect x="636" y="362" width="608" height="190" rx="10" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.5"/>
+  <path d="M 646 362 H 1234 A 10 10 0 0 1 1244 372 V 398 H 636 V 372 A 10 10 0 0 1 646 362 Z" fill="#64748B"/>
+  <text x="650" y="385" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#FFFFFF">Build &amp; cache · kernel.py (imports without GPU or nvcc)</text>
+  <text x="650" y="424" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="11" fill="#0F172A">nvcc -O3 -std=c++17 -shared -gencode arch=compute_89,code=sm_89 (+ PTX)</text>
+  <text x="650" y="448" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" fill="#334155">Windows: MSVC vcvars64.bat → .dll · Linux: -fPIC → .so · no --use_fast_math</text>
+  <text x="650" y="472" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="10.5" fill="#0F172A">cache: &lt;temp&gt;/locus_gla_build/&lt;sha256(source + flags + nvcc version)&gt;/</text>
+  <text x="650" y="496" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" fill="#334155">atomic temp build + os.replace; compiled binaries never enter the repository</text>
+  <text x="650" y="522" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" fill="#64748B">default arch sm_89 (Ada) · override with LOCUS_GLA_CUDA_ARCH · CPU tests skip GPU cases</text>
+
+  <!-- Footer -->
+  <text x="36" y="582" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" fill="#64748B">Benchmark modes: device_resident (CUDA events on pre-allocated GPU inputs) · end_to_end_h2d_d2h (CPU → GPU copy, kernel, GPU → CPU copy, synchronized wall clock)</text>
+</svg>

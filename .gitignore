@@ -8,6 +8,16 @@ __pycache__/
 *.egg-info/
 .venv/
 
+# compiled extensions and local build artifacts
+*.dll
+*.so
+*.dylib
+*.pyd
+*.o
+*.obj
+target/
+.benchmark_build/
+
 # local data and run artifacts
 data/
 runs/

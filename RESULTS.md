@@ -1,6 +1,6 @@
 # Results
 
-Full numerical tables for the two studies in Locus. Every value is read from the committed `results/` files; commands and environments are in [REPRODUCIBILITY.md](REPRODUCIBILITY.md), and the headline figures are in the study READMEs.
+Full numerical tables for the studies in Locus. Every value is read from the committed `results/` files; commands and environments are in [REPRODUCIBILITY.md](REPRODUCIBILITY.md), and the headline figures are in the study READMEs.
 
 ## 1. Controlled memory probes
 
@@ -141,6 +141,12 @@ Protocol: `Qwen/Qwen2.5-0.5B-Instruct` (frozen, FP32 CPU), 32 four-update confli
 | 1.00 | 1.000 [0.893, 1.000] | +0.469 | 2.347 ± 0.770 |
 
 Raw files: `results/final_accuracy.csv`, `results/logit_lens_by_layer.csv`, `results/attention_by_layer.csv`, `results/intervention_curve.csv`, `results/manifest.json`. The CSVs also carry per-layer `accuracy_lo` / `accuracy_hi` and attention `*_se` columns.
+
+## 3. Fused CUDA gated linear attention kernel
+
+Protocol: register-resident CUDA kernel vs. eager PyTorch, `torch.compile`, and a CUDA Graph replay baseline (`cuda_graph`: static-buffer eager loop captured once per shape and replayed; launch-controlled comparison that isolates register-resident state) on `H = 8`, `B ∈ {1, 4, 16}`, `T ∈ {128, 512, 2048}`, `DK = DV = 64` (NVIDIA GeForce RTX 4070 SUPER, 5 warmup + 30 timed trials per engine, shape, and timing mode). Two timing modes are reported separately and never combined: `device_resident` (CUDA events, pre-allocated GPU inputs) and `end_to_end_h2d_d2h` (CPU → GPU → CPU round trip, synchronized wall clock). Config: `memory_mechanisms/fused_linear_attention_kernel/configs/full.yaml`.
+
+The benchmark writes `results/benchmark_summary.csv` (including `speedup_vs_eager`, `speedup_vs_torch_compile`, `speedup_vs_cuda_graph`), `results/benchmark_summary.json`, `results/benchmark_trials.csv`, `results/manifest.json`, and the figures `results/latency_vs_T.png` / `results/speedup_summary.png` when run; those full-run outputs are not committed yet. Protocol, correctness tolerances, and commands are in the [kernel study README](memory_mechanisms/fused_linear_attention_kernel/README.md).
 
 ## Notes
 
