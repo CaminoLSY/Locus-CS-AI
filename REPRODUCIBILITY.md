@@ -1,10 +1,10 @@
 # Reproducibility
 
-How to recreate every number and figure in Locus. Full result tables are in [RESULTS.md](RESULTS.md); each study's `results/` folder holds the committed raw CSV/JSON files, figures, and a `manifest.json` recording the command, seed, package versions, and git commit at run time.
+How to recreate every number and figure in Locus. Full result tables are in [RESULTS.md](RESULTS.md); each study's `results/` folder holds the committed raw CSV/JSON files, figures, and a `manifest.json` recording the command, seed, package versions, and git commit at run time (the fused CUDA kernel study additionally commits structured verification reports: `ptxas_register_report.json`, `sanitizer_report.json`, `nvcc_fatbin_report.json`, and `ncu_memory_traffic.json`).
 
 ## Environment
 
-- Python >= 3.10. CI runs Python 3.12 on `ubuntu-latest` with `ruff==0.16.4` and `pytest==9.1.1`; the committed full probe and diagnostic runs used Python 3.14.6 on Windows 11 (torch 2.13.0+cu126; transformers 5.15.1 for the pretrained-model study) and execute on CPU. The fused CUDA kernel study is tested on CPU and benchmarked on an NVIDIA GeForce RTX 4070 SUPER (`sm_89`, driver 617.42, CUDA runtime 12.6, torch 2.13.0+cu126, nvcc 13.3).
+- Python >= 3.10. CI runs Python 3.12 on `ubuntu-latest` with `ruff==0.16.4` and `pytest==9.1.1`; the committed full probe and diagnostic runs used Python 3.14.6 on Windows 11 (torch 2.13.0+cu126; transformers 5.15.1 for the pretrained-model study) and execute on CPU. The fused CUDA kernel study is tested on CPU and benchmarked on an NVIDIA GeForce RTX 4070 SUPER (`sm_89`, driver 617.42, CUDA runtime 12.6, torch 2.13.0+cu126, nvcc 13.3.73, compute-sanitizer 2026.2.1.0, Nsight Compute 2026.2.1.0). `torch.compile`'s Inductor baseline additionally needs Triton for CUDA codegen; it was exercised with `triton-windows 3.9.0` in an isolated Python venv (the default environment has no Triton, in which case the engine is recorded as `unavailable` and the remaining three engines still run).
 - Each study is a self-contained package in its own directory; install all three from the repository root:
 
 ```bash
@@ -13,7 +13,7 @@ for p in $(find . -name pyproject.toml -not -path './.git/*' | sort); do
 done
 ```
 
-- CI runs `ruff check .` and `pytest -q <study-dir>` separately for each study (6 tests in `controlled_memory_probes`, 4 in `logit_lens_and_attention_diagnostics`; in `fused_linear_attention_kernel`, 22 CPU-safe tests always run and 27 GPU tests skip when CUDA is unavailable). `.github/workflows/cross-platform.yml` repeats lint and the CPU test suites on `ubuntu-latest`, `windows-latest`, and `macos-latest` weekly and on manual dispatch. Figures are rendered with the non-interactive `Agg` backend.
+- CI runs `ruff check .` and `pytest -q <study-dir>` separately for each study (6 tests in `controlled_memory_probes`, 4 in `logit_lens_and_attention_diagnostics`; in `fused_linear_attention_kernel`, 99 tests are collected: 40 CPU-safe tests always run and 59 GPU tests skip when CUDA is unavailable, including one opt-in `compute-sanitizer` test gated on `LOCUS_RUN_SANITIZER_TESTS=1`). `.github/workflows/cross-platform.yml` repeats lint and the CPU test suites on `ubuntu-latest`, `windows-latest`, and `macos-latest` weekly and on manual dispatch. Figures are rendered with the non-interactive `Agg` backend.
 
 ## 1. Controlled memory probes
 
@@ -62,20 +62,30 @@ Directory: `memory_mechanisms/fused_linear_attention_kernel/`
 cd memory_mechanisms/fused_linear_attention_kernel
 python -m pip install -e .
 
-# All tests; the 27 GPU tests skip cleanly when CUDA is unavailable
+# All tests: 99 collected (40 CPU-safe run everywhere, 59 GPU tests skip cleanly when CUDA is unavailable)
 python -m pytest -q
 
-# Fast GPU smoke benchmark (small grid, about ten seconds after the first nvcc build)
+# Optional: opt-in sanitizer test under pytest (same worker as sanitizer_check.py)
+LOCUS_RUN_SANITIZER_TESTS=1 python -m pytest -q tests/test_kernel_gpu.py -k sanitizer
+
+# Portable verification reports (committed under results/; regenerate after CUDA/tooling changes)
+python -m fused_linear_attention_kernel.regcheck --output results/ptxas_register_report.json
+python -m fused_linear_attention_kernel.fatbin_check --output results/nvcc_fatbin_report.json
+python -m fused_linear_attention_kernel.sanitizer_check --output results/sanitizer_report.json
+python -m fused_linear_attention_kernel.ncu_check --output results/ncu_memory_traffic.json
+
+# Fast GPU smoke benchmark (small grid, both dtypes; use a Python with Triton to include torch.compile)
 python -m fused_linear_attention_kernel.benchmark --config configs/smoke.yaml --output results_smoke
 
-# Full benchmark: 9 shapes x 4 engines x 2 timing modes (dominated by eager at T = 2048)
+# Full benchmark: 2 dtypes x 9 shapes x 4 engines x 2 timing modes
 python -m fused_linear_attention_kernel.benchmark --config configs/full.yaml --output results
 ```
 
-- **Grids** (`configs/full.yaml`): `H = 8`, `B ∈ {1, 4, 16}`, `T ∈ {128, 512, 2048}`, `DK = DV = 64`, engines `[eager_torch, torch_compile, cuda_graph, cuda_fused]`, 5 warmup calls and 30 timed trials per engine and timing mode; `configs/smoke.yaml` uses `B ∈ {1, 4}`, `T ∈ {64, 256}`, 3 warmup and 5 trials.
-- **Timing modes**: `device_resident` (inputs pre-allocated on GPU, CUDA events around each call, end event synchronized) and `end_to_end_h2d_d2h` (CPU tensors copied H2D, computed, output copied D2H, synchronized `perf_counter` wall clock) are written as separate rows in `benchmark_summary.csv` / `benchmark_summary.json` and as separate raw trials in `benchmark_trials.csv`. Summary rows include `speedup_vs_eager`, `speedup_vs_torch_compile`, and `speedup_vs_cuda_graph`.
-- **Outputs**: `benchmark_summary.csv`, `benchmark_trials.csv`, `benchmark_summary.json`, `manifest.json` (environment, config, command, per-engine status, `code_pin` SHA-256 of benchmark/CUDA/config sources), and figures `latency_vs_T.png`, `speedup_summary.png`.
-- **Notes**: the CUDA source is compiled on first use by `nvcc -O3` into a content-hashed directory under the system temp dir (no binaries in the repository; default arch `sm_89` plus PTX, override with `LOCUS_GLA_CUDA_ARCH`). `torch.compile`'s Inductor backend needs Triton for CUDA code generation; when Triton is not installed the engine is recorded as unavailable and the remaining engines still run. `cuda_graph` captures the eager loop with static input/output buffers (3 warmup runs on a side stream, then `torch.cuda.CUDAGraph` capture) and replays it; it needs no Triton, fails gracefully to `unavailable` if capture is unsupported, and — because it removes per-step launch overhead but keeps per-step global state reads/writes — serves as the launch-controlled baseline for `speedup_vs_cuda_graph`. `analytic_state_hbm_bytes` is an analytic byte count and `new_pytorch_allocated_bytes` is a PyTorch allocator statistic, not a physical VRAM measurement.
+- **Grids and dtypes** (`configs/full.yaml`): `H = 8`, `B ∈ {1, 4, 16}`, `T ∈ {128, 512, 2048}`, `DK = DV = 64`, `dtypes: [float32, bfloat16]`, engines `[eager_torch, torch_compile, cuda_graph, cuda_fused]`, 5 warmup calls and explicit per-engine timed trials (`eager_torch` 15, `torch_compile` 15, `cuda_graph` 30, `cuda_fused` 50; set via `timing.trials_per_engine`). `configs/smoke.yaml` uses `B ∈ {1, 4}`, `T ∈ {64, 256}`, `dtypes: [float32, bfloat16]`, 3 warmup and 5 trials. Correctness tolerances are per dtype (`correctness.tolerances`: `float32` `1e-4`, `bfloat16` `1e-2`, `float16` `1e-3`).
+- **Mixed precision**: inputs/outputs may be `float32`, `bfloat16`, or `float16` (all four inputs must share one dtype). The CUDA kernel converts to fp32 on load and keeps shared memory and the register state in fp32, rounding outputs to the storage dtype; `gla_reference` also accumulates in fp32 and casts outputs, while `eager_torch`/`torch_compile`/`cuda_graph` run the loop in the storage dtype.
+- **Timing modes and speedups**: `device_resident` (inputs pre-allocated on GPU, CUDA events around each call, end event synchronized) and `end_to_end_h2d_d2h` (CPU tensors copied H2D, computed, output copied D2H, synchronized `perf_counter` wall clock) are written as separate rows in `benchmark_summary.csv` / `benchmark_summary.json` and as separate raw trials in `benchmark_trials.csv`. Every row carries `dtype`, `trials`, and `warmup`; `speedup_vs_eager`, `speedup_vs_torch_compile`, and `speedup_vs_cuda_graph` are reference median / method median within the same dtype, timing mode, and shape.
+- **Outputs**: benchmark run writes `benchmark_summary.csv`, `benchmark_trials.csv`, `benchmark_summary.json`, `manifest.json` (environment including `triton_version`, `gla_cuda_arches`, device `gla_cuda_arch`, config, command, per-engine status with sanitized details, `code_pin` SHA-256 of benchmark/CUDA/reference/config sources with repo-relative POSIX paths), and figures `latency_vs_T.png` (rows = dtype × timing mode) and `speedup_summary.png` (panels = dtype × timing mode). Committed verification reports are `results/ptxas_register_report.json`, `results/sanitizer_report.json`, `results/nvcc_fatbin_report.json`, and `results/ncu_memory_traffic.json`.
+- **Notes**: the CUDA source is compiled on first use by `nvcc -O3 -std=c++17` into a content-addressed directory under the system temp dir (no binaries in the repository). The default build is a multi-architecture fatbin with `sm_80`, `sm_89`, `sm_90` cubins plus `compute_90` PTX; override the architecture list with `LOCUS_GLA_CUDA_ARCHES` (comma-separated, e.g. `"80,89,90"`) or the legacy single-arch `LOCUS_GLA_CUDA_ARCH`. Cache keys include source bytes, full flags/architecture list, OS, and `nvcc --version`. `torch.compile`'s Inductor backend needs Triton for CUDA code generation; without Triton the engine is recorded as unavailable and the remaining engines still run. With Triton (tested `triton-windows 3.9.0`), the per-step loop compiles one specialization per `(dtype, B, H, T)` cell, the Dynamo recompile limit is raised to 64 so every cell is genuinely compiled, and compilation is absorbed before timing. `cuda_graph` captures the eager loop with static input/output buffers (3 warmup runs on a side stream, then `torch.cuda.CUDAGraph` capture) and replays it; it needs no Triton, fails gracefully to `unavailable` if capture is unsupported, and — because it removes per-step launch overhead but keeps per-step global state reads/writes — serves as the launch-controlled baseline for `speedup_vs_cuda_graph`. `analytic_state_hbm_bytes` is an analytic byte count (`2 * B * H * T * DK * DV * element_size` for the per-step global-state baselines, 0 for `cuda_fused`; `element_size` 4 for fp32, 2 for bf16/fp16) and `new_pytorch_allocated_bytes` is a PyTorch allocator statistic, not a physical VRAM measurement. `ncu_check.py` records measured DRAM traffic when Nsight Compute counters are accessible and otherwise writes an honest `status: "unavailable"` report (on the verification host: `ERR_NVGPUCTRPERM`).
 
 ## Verification
 

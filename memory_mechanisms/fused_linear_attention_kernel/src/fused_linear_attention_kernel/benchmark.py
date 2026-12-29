@@ -25,6 +25,12 @@ Two timing modes are reported separately and never combined:
   ``cuda_graph`` the copies target the graph's static GPU buffers and a
   preallocated CPU output buffer.
 
+Each configured dtype (``config.dtypes``, e.g. ``float32`` and ``bfloat16``)
+runs the full grid on identical seeded inputs cast to that dtype. Speedups are
+computed within the same dtype, timing mode, and shape. Optional
+``timing.trials_per_engine`` overrides the per-engine trial count explicitly;
+the resolved counts are recorded per row and in the manifest.
+
 Run from the study directory::
 
     python -m fused_linear_attention_kernel.benchmark --config configs/full.yaml --output results
@@ -38,7 +44,6 @@ import importlib.util
 import math
 import os
 import platform
-import re
 import subprocess
 import tempfile
 import time
@@ -52,13 +57,21 @@ import torch
 import yaml
 
 from ._io import atomic_write_csv, atomic_write_json
-from .kernel import _cuda_arch, find_nvcc, gla_cuda, load_library
-from .reference import gla_loop, make_gla_inputs
+from ._tooling import sanitize_text
+from .kernel import cuda_arches, find_nvcc, gla_cuda, load_library, nvcc_version_info
+from .reference import gla_loop, gla_reference, make_gla_inputs
 
 STUDY_NAME = "fused_linear_attention_kernel"
 TIMING_MODES = ("device_resident", "end_to_end_h2d_d2h")
 KNOWN_METHODS = ("eager_torch", "torch_compile", "cuda_graph", "cuda_fused")
 CUDA_GRAPH_WARMUP_RUNS = 3
+DTYPE_NAMES: dict[str, torch.dtype] = {
+    "float32": torch.float32,
+    "bfloat16": torch.bfloat16,
+    "float16": torch.float16,
+}
+DTYPE_ORDER = ("float32", "bfloat16", "float16")
+DTYPE_ELEMENT_SIZE = {"float32": 4, "bfloat16": 2, "float16": 2}
 
 COLOR_NAVY = "#1B365D"
 COLOR_TEAL = "#2A7B6F"
@@ -101,9 +114,16 @@ MODE_DESCRIPTIONS = {
     ),
 }
 
+DEFAULT_TOLERANCES: dict[str, dict[str, float]] = {
+    "float32": {"atol": 1e-4, "rtol": 1e-4},
+    "bfloat16": {"atol": 1e-2, "rtol": 1e-2},
+    "float16": {"atol": 1e-3, "rtol": 1e-3},
+}
+
 DEFAULT_CONFIG: dict[str, Any] = {
     "seed": 0,
     "device": "cuda",
+    "dtypes": ["float32", "bfloat16"],
     "grid": {
         "B": [1, 4, 16],
         "H": [8],
@@ -111,9 +131,14 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "DK": [64],
         "DV": [64],
     },
-    "timing": {"warmup": 5, "trials": 30},
+    "timing": {"warmup": 5, "trials": 30, "trials_per_engine": {}},
     "methods": list(KNOWN_METHODS),
-    "correctness": {"enabled": True, "atol": 1e-4, "rtol": 1e-4},
+    "correctness": {
+        "enabled": True,
+        "atol": 1e-4,
+        "rtol": 1e-4,
+        "tolerances": copy.deepcopy(DEFAULT_TOLERANCES),
+    },
     "output_dir": "results",
     "save_figures": True,
 }
@@ -121,6 +146,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
 SUMMARY_FIELDS = [
     "timing_mode",
     "method",
+    "dtype",
     "B",
     "H",
     "T",
@@ -143,7 +169,7 @@ SUMMARY_FIELDS = [
     "allclose",
     "status",
 ]
-TRIAL_FIELDS = ["timing_mode", "method", "B", "H", "T", "DK", "DV", "trial", "latency_ms"]
+TRIAL_FIELDS = ["timing_mode", "method", "dtype", "B", "H", "T", "DK", "DV", "trial", "latency_ms"]
 
 
 # ---------------------------------------------------------------------------
@@ -161,7 +187,7 @@ def _merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
 
 
 def load_config(path: str | os.PathLike[str]) -> dict[str, Any]:
-    """Load a YAML benchmark config merged over ``DEFAULT_CONFIG``."""
+    """Load a YAML benchmark config merged over ``DEFAULT_CONFIG`` and validate it."""
     with open(path, encoding="utf-8") as handle:
         user = yaml.safe_load(handle) or {}
     if not isinstance(user, dict):
@@ -170,20 +196,53 @@ def load_config(path: str | os.PathLike[str]) -> dict[str, Any]:
     unknown = [m for m in config["methods"] if m not in KNOWN_METHODS]
     if unknown:
         raise ValueError(f"unknown benchmark method(s): {unknown}; known: {list(KNOWN_METHODS)}")
+    dtypes = config.get("dtypes")
+    if not isinstance(dtypes, list) or not dtypes:
+        raise ValueError("dtypes must be a non-empty list of dtype names")
+    unknown_dtypes = [name for name in dtypes if name not in DTYPE_NAMES]
+    if unknown_dtypes:
+        raise ValueError(f"unknown benchmark dtype(s): {unknown_dtypes}; known: {sorted(DTYPE_NAMES)}")
+    deduped: list[str] = []
+    for name in dtypes:
+        if name not in deduped:
+            deduped.append(str(name))
+    config["dtypes"] = deduped
+    per_engine = config["timing"].get("trials_per_engine") or {}
+    if not isinstance(per_engine, dict):
+        raise ValueError("timing.trials_per_engine must be a mapping of method -> trial count")
+    unknown_engines = [name for name in per_engine if name not in KNOWN_METHODS]
+    if unknown_engines:
+        raise ValueError(f"unknown engine(s) in timing.trials_per_engine: {unknown_engines}")
+    for name, value in per_engine.items():
+        if int(value) < 1:
+            raise ValueError(f"timing.trials_per_engine.{name} must be >= 1, got {value}")
     return config
 
 
-def analytic_state_hbm_bytes(method: str, b: int, h: int, t: int, dk: int, dv: int) -> int:
+def resolve_tolerances(correctness: Mapping[str, Any], dtype_name: str) -> tuple[float, float]:
+    """Return ``(atol, rtol)`` for ``dtype_name`` from the correctness config block."""
+    table = correctness.get("tolerances") or {}
+    entry = table.get(dtype_name) or {}
+    atol = float(entry.get("atol", correctness.get("atol", 1e-4)))
+    rtol = float(entry.get("rtol", correctness.get("rtol", 1e-4)))
+    return atol, rtol
+
+
+def analytic_state_hbm_bytes(
+    method: str, b: int, h: int, t: int, dk: int, dv: int, *, element_size: int = 4
+) -> int:
     """Analytic global-memory state read+write bytes per call.
 
     A per-step baseline that materializes ``S_t`` in global memory reads and
-    writes ``B*H*T*DK*DV*4`` bytes each way: ``2 * B * H * T * DK * DV * 4``.
-    The register-resident kernel keeps the state out of global memory: 0.
-    This is an analytic traffic count, not a hardware counter.
+    writes ``B*H*T*DK*DV*element_size`` bytes each way:
+    ``2 * B * H * T * DK * DV * element_size`` (``element_size`` is 4 for
+    float32 and 2 for bfloat16/float16). The register-resident kernel keeps
+    the state out of global memory: 0. This is an analytic traffic count, not
+    a hardware counter.
     """
     if method == "cuda_fused":
         return 0
-    return 2 * b * h * t * dk * dv * 4
+    return 2 * b * h * t * dk * dv * element_size
 
 
 def summarize_trials(times_ms: Sequence[float]) -> dict[str, float]:
@@ -379,6 +438,38 @@ def _triton_installed() -> bool:
     return importlib.util.find_spec("triton") is not None
 
 
+def _triton_version() -> str | None:
+    try:
+        import triton
+    except Exception:  # noqa: BLE001 - optional dependency
+        return None
+    return str(getattr(triton, "__version__", "unknown"))
+
+
+def _raise_dynamo_recompile_limit(limit: int = 64) -> None:
+    """Allow one compiled specialization per (dtype, shape) without eager fallback.
+
+    The per-step ``q[:, :, step, :]`` slices carry T-dependent strides, so
+    TorchDynamo recompiles ``gla_step`` for each (dtype, B, H, T) combination.
+    The default cap of 8 would silently fall back to eager for later grid
+    cells; raising it keeps every ``torch_compile`` row genuinely compiled.
+    """
+    try:
+        import torch._dynamo.config as dynamo_config
+    except Exception:  # noqa: BLE001 - internal optional module
+        return
+    for name in ("recompile_limit", "cache_size_limit"):
+        try:
+            current = int(getattr(dynamo_config, name))
+        except Exception:  # noqa: BLE001
+            continue
+        if current < limit:
+            try:
+                setattr(dynamo_config, name, limit)
+            except Exception:  # noqa: BLE001
+                pass
+
+
 def _make_torch_compile_engine(device: torch.device) -> dict[str, Any]:
     engine: dict[str, Any] = {
         "name": "torch_compile",
@@ -388,17 +479,23 @@ def _make_torch_compile_engine(device: torch.device) -> dict[str, Any]:
         "detail": "",
         "backend": "inductor",
         "granularity": "per_step",
+        "persistent_failure": False,
     }
-    if torch.version.cuda is not None and not _triton_installed():
-        engine["detail"] = (
-            "torch.compile's default Inductor backend needs Triton for CUDA code generation, "
-            "but triton is not installed in this environment"
-        )
-        return engine
+    if torch.version.cuda is not None:
+        try:
+            import triton  # noqa: F401
+        except Exception:  # noqa: BLE001 - optional dependency
+            engine["detail"] = (
+                "torch.compile's default Inductor backend needs Triton for CUDA code generation, "
+                "but triton is not installed in this environment"
+            )
+            return engine
     try:
+        _raise_dynamo_recompile_limit()
         compiled_step = torch.compile(gla_step, dynamic=False)
         fn = _compiled_loop_entry(compiled_step)
-        # Force compilation on a tiny shape so backend/import failures surface here.
+        # Force compilation and execution on a tiny shape on the GPU so backend,
+        # Triton, and codegen failures surface here with a clean reason string.
         probe = make_gla_inputs(2, 1, 3, 64, 64, device=device, seed=0)
         out = fn(*probe)
         torch.cuda.synchronize(device)
@@ -407,9 +504,9 @@ def _make_torch_compile_engine(device: torch.device) -> dict[str, Any]:
             raise RuntimeError("compiled probe produced non-finite output")
         engine["fn"] = fn
         engine["status"] = "ok"
-        engine["detail"] = f"compiled probe ok (max_abs_err={err:.3e})"
+        engine["detail"] = sanitize_text(f"compiled probe ok (max_abs_err={err:.3e})")
     except Exception as exc:  # noqa: BLE001 - torch.compile can fail in many backend-specific ways
-        engine["detail"] = f"{type(exc).__name__}: {exc}"[:500]
+        engine["detail"] = sanitize_text(f"{type(exc).__name__}: {exc}")
     return engine
 
 
@@ -423,6 +520,7 @@ def _make_cuda_graph_engine() -> dict[str, Any]:
         "backend": "torch.cuda.CUDAGraph",
         "granularity": "whole_call_replay",
         "warmup_runs": CUDA_GRAPH_WARMUP_RUNS,
+        "persistent_failure": True,
     }
 
 
@@ -439,6 +537,7 @@ def _make_engines(methods: Sequence[str], device: torch.device) -> list[dict[str
                     "detail": "",
                     "backend": "",
                     "granularity": "",
+                    "persistent_failure": True,
                 }
             )
         elif method == "cuda_graph":
@@ -454,6 +553,7 @@ def _make_engines(methods: Sequence[str], device: torch.device) -> list[dict[str
                     "detail": "",
                     "backend": "nvcc",
                     "granularity": "",
+                    "persistent_failure": True,
                 }
             )
         else:
@@ -558,21 +658,12 @@ def _driver_version() -> str | None:
 
 
 def _nvcc_info() -> dict[str, str | None]:
-    nvcc = find_nvcc()
-    if nvcc is None:
-        return {"nvcc_version": None, "nvcc_release": None, "nvcc_build": None}
-    try:
-        proc = subprocess.run(
-            [nvcc, "--version"], capture_output=True, text=True, errors="replace", timeout=60, check=False
-        )
-    except (OSError, subprocess.SubprocessError):
-        return {"nvcc_version": None, "nvcc_release": None, "nvcc_build": None}
-    text = (proc.stdout or "") + "\n" + (proc.stderr or "")
-    release_match = re.search(r"release\s+([\d.]+)", text)
-    build_match = re.search(r"V([\d.]+)", text)
-    release = release_match.group(1) if release_match else None
-    build = build_match.group(1) if build_match else release
-    return {"nvcc_version": build, "nvcc_release": release, "nvcc_build": build}
+    info = nvcc_version_info(find_nvcc())
+    return {
+        "nvcc_version": info["version"],
+        "nvcc_release": info["release"],
+        "nvcc_build": info["build"],
+    }
 
 
 def _cpu_name() -> str:
@@ -663,10 +754,21 @@ def collect_code_pin(config_path: str | os.PathLike[str] | None = None) -> dict[
     return dict(sorted(pin.items()))
 
 
+def _device_arch() -> str | None:
+    try:
+        major, minor = torch.cuda.get_device_capability(0)
+    except Exception:  # noqa: BLE001 - metadata only
+        return None
+    return f"sm_{major}{minor}"
+
+
 def _engine_report(engines: Sequence[Mapping[str, Any]], name: str) -> dict[str, str]:
     for engine in engines:
         if engine["name"] == name:
-            return {"status": str(engine["status"]), "detail": str(engine.get("detail", ""))}
+            return {
+                "status": str(engine["status"]),
+                "detail": sanitize_text(engine.get("detail", ""), limit=500),
+            }
     return {"status": "not_requested", "detail": ""}
 
 
@@ -698,7 +800,9 @@ def build_manifest(
             "nvcc_version": nvcc_info["nvcc_version"],
             "nvcc_release": nvcc_info["nvcc_release"],
             "nvcc_build": nvcc_info["nvcc_build"],
-            "gla_cuda_arch": _cuda_arch(),
+            "gla_cuda_arches": [f"sm_{arch}" for arch in cuda_arches()],
+            "gla_cuda_arch": _device_arch(),
+            "triton_version": _triton_version(),
             "python_version": platform.python_version(),
             "os": platform.platform(),
             "cpu": _cpu_name(),
@@ -745,11 +849,14 @@ def run_benchmark(
     out_dir.mkdir(parents=True, exist_ok=True)
     seed = int(config["seed"])
     warmup = int(config["timing"]["warmup"])
-    trials = int(config["timing"]["trials"])
+    default_trials = int(config["timing"]["trials"])
+    trials_per_engine = {
+        str(name): int(value) for name, value in (config["timing"].get("trials_per_engine") or {}).items()
+    }
     if warmup < 3:
         raise ValueError("timing.warmup must be >= 3 so torch.compile compilation is absorbed before timing")
-    if trials < 1:
-        raise ValueError("timing.trials must be >= 1")
+    if default_trials < 1 or any(value < 1 for value in trials_per_engine.values()):
+        raise ValueError("timing trials must be >= 1")
     grid = config["grid"]
     shapes = [
         (int(b), int(h), int(t), int(dk), int(dv))
@@ -760,165 +867,193 @@ def run_benchmark(
         for dv in grid["DV"]
     ]
     methods = list(config["methods"])
+    dtypes = list(config.get("dtypes", ["float32"]))
     correctness = config.get("correctness", {})
     check_enabled = bool(correctness.get("enabled", True))
-    atol = float(correctness.get("atol", 1e-4))
-    rtol = float(correctness.get("rtol", 1e-4))
+
+    def trials_for(method: str) -> int:
+        return trials_per_engine.get(method, default_trials)
 
     engines = _make_engines(methods, device)
     summary_rows: list[dict[str, Any]] = []
     trial_rows: list[dict[str, Any]] = []
 
     with torch.cuda.device(device):
-        for shape_index, (b, h, t, dk, dv) in enumerate(shapes):
-            shape_seed = seed + shape_index
-            gpu_tensors = make_gla_inputs(b, h, t, dk, dv, device=device, seed=shape_seed)
-            cpu_tensors = make_gla_inputs(b, h, t, dk, dv, device="cpu", seed=shape_seed)
-            ref = gla_loop(*gpu_tensors) if check_enabled else None
-            if ref is not None:
-                torch.cuda.synchronize(device)
+        for dtype_name in dtypes:
+            torch_dtype = DTYPE_NAMES[dtype_name]
+            element_size = DTYPE_ELEMENT_SIZE[dtype_name]
+            atol, rtol = resolve_tolerances(correctness, dtype_name)
+            for shape_index, (b, h, t, dk, dv) in enumerate(shapes):
+                shape_seed = seed + shape_index
+                gpu_tensors = make_gla_inputs(
+                    b, h, t, dk, dv, device=device, seed=shape_seed, dtype=torch_dtype
+                )
+                cpu_tensors = make_gla_inputs(
+                    b, h, t, dk, dv, device="cpu", seed=shape_seed, dtype=torch_dtype
+                )
+                # Reference: fp32 accumulator, output rounded to the storage dtype.
+                ref = gla_reference(*gpu_tensors) if check_enabled else None
+                if ref is not None:
+                    torch.cuda.synchronize(device)
 
-            shape_results: dict[str, dict[str, Any]] = {}
-            for engine in engines:
-                method = str(engine["name"])
-                kind = str(engine.get("kind", "callable"))
-                status = str(engine["status"])
-                detail = str(engine["detail"])
-                fn = engine["fn"]
-                usable = status == "ok" and (kind == "cuda_graph" or fn is not None)
-                times_by_mode: dict[str, list[float]] = {}
-                max_abs_err = float("nan")
-                allclose = False
-                new_alloc = float("nan")
-                if usable:
-                    try:
-                        if kind == "cuda_graph":
-                            runner = CudaGraphGlaRunner.capture(
-                                gpu_tensors,
-                                warmup_runs=int(engine.get("warmup_runs", CUDA_GRAPH_WARMUP_RUNS)),
+                shape_results: dict[str, dict[str, Any]] = {}
+                for engine in engines:
+                    method = str(engine["name"])
+                    kind = str(engine.get("kind", "callable"))
+                    status = str(engine["status"])
+                    detail = str(engine["detail"])
+                    fn = engine["fn"]
+                    trials = trials_for(method)
+                    usable = status == "ok" and (kind == "cuda_graph" or fn is not None)
+                    times_by_mode: dict[str, list[float]] = {}
+                    max_abs_err = float("nan")
+                    allclose = False
+                    new_alloc = float("nan")
+                    if usable:
+                        try:
+                            if kind == "cuda_graph":
+                                runner = CudaGraphGlaRunner.capture(
+                                    gpu_tensors,
+                                    warmup_runs=int(engine.get("warmup_runs", CUDA_GRAPH_WARMUP_RUNS)),
+                                )
+                                check_call = runner.run_device_resident
+                                e2e_call = partial(runner.run_end_to_end, cpu_tensors)
+                            else:
+                                if fn is None:
+                                    raise RuntimeError(detail or "engine has no callable")
+                                check_call = partial(fn, *gpu_tensors)
+                                e2e_call = partial(_standard_end_to_end_call, fn, cpu_tensors, device)
+                            out = check_call()
+                            torch.cuda.synchronize(device)
+                            if ref is not None:
+                                out_f = out.float()
+                                ref_f = ref.float()
+                                max_abs_err = float((out_f - ref_f).abs().max().item())
+                                allclose = bool(torch.allclose(out_f, ref_f, atol=atol, rtol=rtol))
+                            del out
+                            new_alloc = _measure_new_allocated_bytes(check_call, device)
+                            times_by_mode["device_resident"] = _time_device_resident(
+                                check_call, warmup=warmup, trials=trials, device=device
                             )
-                            check_call = runner.run_device_resident
-                            e2e_call = partial(runner.run_end_to_end, cpu_tensors)
-                        else:
-                            if fn is None:
-                                raise RuntimeError(detail or "engine has no callable")
-                            check_call = partial(fn, *gpu_tensors)
-                            e2e_call = partial(_standard_end_to_end_call, fn, cpu_tensors, device)
-                        out = check_call()
-                        torch.cuda.synchronize(device)
-                        if ref is not None:
-                            max_abs_err = float((out - ref).abs().max().item())
-                            allclose = bool(torch.allclose(out, ref, atol=atol, rtol=rtol))
-                        del out
-                        new_alloc = _measure_new_allocated_bytes(check_call, device)
-                        times_by_mode["device_resident"] = _time_device_resident(
-                            check_call, warmup=warmup, trials=trials, device=device
-                        )
-                        times_by_mode["end_to_end_h2d_d2h"] = _time_round_trip(
-                            e2e_call, warmup=warmup, trials=trials
-                        )
-                    except Exception as exc:  # noqa: BLE001 - disable the engine and keep the run alive
-                        usable = False
-                        status = "unavailable"
-                        detail = f"{type(exc).__name__}: {exc}"[:500]
-                        engine["fn"] = None
-                        engine["status"] = "unavailable"
-                        engine["detail"] = detail
-                shape_results[method] = {
-                    "usable": usable,
-                    "status": status,
-                    "detail": detail,
-                    "times": times_by_mode,
-                    "max_abs_err": max_abs_err,
-                    "allclose": allclose,
-                    "new_alloc": new_alloc,
-                }
-                for mode in TIMING_MODES:
-                    for trial_index, latency in enumerate(times_by_mode.get(mode, [])):
-                        trial_rows.append(
-                            {
-                                "timing_mode": mode,
-                                "method": method,
-                                "B": b,
-                                "H": h,
-                                "T": t,
-                                "DK": dk,
-                                "DV": dv,
-                                "trial": trial_index,
-                                "latency_ms": latency,
-                            }
-                        )
-
-            medians: dict[str, dict[str, float]] = {mode: {} for mode in TIMING_MODES}
-            for method, result in shape_results.items():
-                for mode in TIMING_MODES:
-                    if result["usable"] and result["times"].get(mode):
-                        medians[mode][method] = summarize_trials(result["times"][mode])["median_ms"]
-                    else:
-                        medians[mode][method] = float("nan")
-
-            for method in methods:
-                result = shape_results[method]
-                stats_available = result["usable"]
-                for mode in TIMING_MODES:
-                    stats = (
-                        summarize_trials(result["times"][mode])
-                        if stats_available and result["times"].get(mode)
-                        else {k: float("nan") for k in ("median_ms", "q25_ms", "q75_ms", "iqr_ms", "mean_ms")}
-                    )
-                    median_ms = stats["median_ms"]
-                    tokens_per_s = (
-                        float(b * t) / (median_ms * 1e-3)
-                        if math.isfinite(median_ms) and median_ms > 0
-                        else float("nan")
-                    )
-                    row = {
-                        "timing_mode": mode,
-                        "method": method,
-                        "B": b,
-                        "H": h,
-                        "T": t,
-                        "DK": dk,
-                        "DV": dv,
-                        "warmup": warmup,
+                            times_by_mode["end_to_end_h2d_d2h"] = _time_round_trip(
+                                e2e_call, warmup=warmup, trials=trials
+                            )
+                        except Exception as exc:  # noqa: BLE001 - disable the failing engine/shape and continue
+                            usable = False
+                            status = "unavailable"
+                            detail = sanitize_text(f"{type(exc).__name__}: {exc}")
+                            if bool(engine.get("persistent_failure", True)):
+                                engine["fn"] = None
+                                engine["status"] = "unavailable"
+                                engine["detail"] = detail
+                    shape_results[method] = {
+                        "usable": usable,
+                        "status": status,
+                        "detail": detail,
                         "trials": trials,
-                        "median_ms": median_ms,
-                        "q25_ms": stats["q25_ms"],
-                        "q75_ms": stats["q75_ms"],
-                        "iqr_ms": stats["iqr_ms"],
-                        "mean_ms": stats["mean_ms"],
-                        "tokens_per_s_median": tokens_per_s,
-                        "speedup_vs_eager": speedup(medians[mode].get("eager_torch", float("nan")), median_ms),
-                        "speedup_vs_torch_compile": speedup(
-                            medians[mode].get("torch_compile", float("nan")), median_ms
-                        ),
-                        "speedup_vs_cuda_graph": speedup(
-                            medians[mode].get("cuda_graph", float("nan")), median_ms
-                        ),
-                        "analytic_state_hbm_bytes": analytic_state_hbm_bytes(method, b, h, t, dk, dv),
-                        "new_pytorch_allocated_bytes": (
-                            int(result["new_alloc"]) if stats_available else float("nan")
-                        ),
-                        "max_abs_err": result["max_abs_err"] if stats_available else float("nan"),
-                        "allclose": result["allclose"] if stats_available else "",
-                        "status": "ok" if stats_available else f"unavailable: {result['detail']}"[:300],
+                        "times": times_by_mode,
+                        "max_abs_err": max_abs_err,
+                        "allclose": allclose,
+                        "new_alloc": new_alloc,
                     }
-                    summary_rows.append(row)
-            print(
-                f"[{shape_index + 1}/{len(shapes)}] B={b} H={h} T={t} DK={dk} DV={dv} "
-                + " ".join(
-                    f"{m}={medians['device_resident'][m]:.4f}ms"
-                    for m in methods
-                    if math.isfinite(medians["device_resident"][m])
-                ),
-                flush=True,
-            )
+                    for mode in TIMING_MODES:
+                        for trial_index, latency in enumerate(times_by_mode.get(mode, [])):
+                            trial_rows.append(
+                                {
+                                    "timing_mode": mode,
+                                    "method": method,
+                                    "dtype": dtype_name,
+                                    "B": b,
+                                    "H": h,
+                                    "T": t,
+                                    "DK": dk,
+                                    "DV": dv,
+                                    "trial": trial_index,
+                                    "latency_ms": latency,
+                                }
+                            )
+
+                medians: dict[str, dict[str, float]] = {mode: {} for mode in TIMING_MODES}
+                for method, result in shape_results.items():
+                    for mode in TIMING_MODES:
+                        if result["usable"] and result["times"].get(mode):
+                            medians[mode][method] = summarize_trials(result["times"][mode])["median_ms"]
+                        else:
+                            medians[mode][method] = float("nan")
+
+                for method in methods:
+                    result = shape_results[method]
+                    stats_available = result["usable"]
+                    for mode in TIMING_MODES:
+                        stats = (
+                            summarize_trials(result["times"][mode])
+                            if stats_available and result["times"].get(mode)
+                            else {k: float("nan") for k in ("median_ms", "q25_ms", "q75_ms", "iqr_ms", "mean_ms")}
+                        )
+                        median_ms = stats["median_ms"]
+                        tokens_per_s = (
+                            float(b * t) / (median_ms * 1e-3)
+                            if math.isfinite(median_ms) and median_ms > 0
+                            else float("nan")
+                        )
+                        row = {
+                            "timing_mode": mode,
+                            "method": method,
+                            "dtype": dtype_name,
+                            "B": b,
+                            "H": h,
+                            "T": t,
+                            "DK": dk,
+                            "DV": dv,
+                            "warmup": warmup,
+                            "trials": int(result["trials"]),
+                            "median_ms": median_ms,
+                            "q25_ms": stats["q25_ms"],
+                            "q75_ms": stats["q75_ms"],
+                            "iqr_ms": stats["iqr_ms"],
+                            "mean_ms": stats["mean_ms"],
+                            "tokens_per_s_median": tokens_per_s,
+                            "speedup_vs_eager": speedup(medians[mode].get("eager_torch", float("nan")), median_ms),
+                            "speedup_vs_torch_compile": speedup(
+                                medians[mode].get("torch_compile", float("nan")), median_ms
+                            ),
+                            "speedup_vs_cuda_graph": speedup(
+                                medians[mode].get("cuda_graph", float("nan")), median_ms
+                            ),
+                            "analytic_state_hbm_bytes": analytic_state_hbm_bytes(
+                                method, b, h, t, dk, dv, element_size=element_size
+                            ),
+                            "new_pytorch_allocated_bytes": (
+                                int(result["new_alloc"]) if stats_available else float("nan")
+                            ),
+                            "max_abs_err": result["max_abs_err"] if stats_available else float("nan"),
+                            "allclose": result["allclose"] if stats_available else "",
+                            "status": (
+                                "ok"
+                                if stats_available
+                                else sanitize_text(f"unavailable: {result['detail']}", limit=300)
+                            ),
+                        }
+                        summary_rows.append(row)
+                print(
+                    f"[{dtype_name} {shape_index + 1}/{len(shapes)}] B={b} H={h} T={t} DK={dk} DV={dv} "
+                    + " ".join(
+                        f"{m}={medians['device_resident'][m]:.4f}ms"
+                        for m in methods
+                        if math.isfinite(medians["device_resident"][m])
+                    ),
+                    flush=True,
+                )
 
     summary_lookup = {
-        (r["timing_mode"], r["method"], r["B"], r["H"], r["T"], r["DK"], r["DV"]): r for r in summary_rows
+        (r["dtype"], r["timing_mode"], r["method"], r["B"], r["H"], r["T"], r["DK"], r["DV"]): r
+        for r in summary_rows
     }
+    resolved_trials = {method: trials_for(method) for method in methods}
     summary_payload = {
         "study": STUDY_NAME,
+        "dtypes": dtypes,
+        "trials_per_engine": resolved_trials,
         "timing_modes": {
             mode: {
                 "description": MODE_DESCRIPTIONS[mode],
@@ -933,8 +1068,16 @@ def run_benchmark(
         "notes": {
             "latency_units": "milliseconds per call",
             "summary_stats": "median_ms, q25_ms, q75_ms, iqr_ms = q75 - q25, mean_ms over raw trials",
+            "trials_per_engine": resolved_trials,
+            "dtypes": (
+                "Every engine and shape runs once per dtype in config.dtypes on identical seeded inputs cast "
+                "to that dtype. cuda_fused keeps its state column in fp32 and converts inputs/outputs; "
+                "gla_reference also accumulates in fp32 and rounds the per-step output to the storage dtype; "
+                "eager_torch, torch_compile, and cuda_graph execute the timestep loop in the storage dtype. "
+                "Per-dtype correctness tolerances are configured in correctness.tolerances."
+            ),
             "speedups": (
-                "Speedup = reference median_ms / method median_ms within the same timing_mode and shape; "
+                "Speedup = reference median_ms / method median_ms within the same dtype, timing_mode, and shape; "
                 "> 1 means the method is faster than the reference. speedup_vs_eager, "
                 "speedup_vs_torch_compile, and speedup_vs_cuda_graph use eager_torch, torch_compile, and "
                 "cuda_graph medians respectively as the reference. For the eager row those columns compare "
@@ -942,9 +1085,10 @@ def run_benchmark(
             ),
             "tokens_per_s_median": "B * T input tokens divided by median_ms (seconds), per timing mode",
             "analytic_state_hbm_bytes": (
-                "Analytic global state read+write traffic per call, 2 * B * H * T * DK * DV * 4 bytes for "
-                "per-step global-state baselines (eager_torch, torch_compile, cuda_graph) and 0 for "
-                "cuda_fused (state lives in registers). Not a hardware counter."
+                "Analytic global state read+write traffic per call, 2 * B * H * T * DK * DV * element_size "
+                "bytes (element_size = 4 for float32, 2 for bfloat16/float16) for per-step global-state "
+                "baselines (eager_torch, torch_compile, cuda_graph) and 0 for cuda_fused (state lives in "
+                "registers). Not a hardware counter."
             ),
             "new_pytorch_allocated_bytes": (
                 "Measured delta of torch.cuda.max_memory_allocated() after reset_peak_memory_stats() "
@@ -1025,6 +1169,13 @@ def _fmt_compact(value: float) -> str:
     return f"{value:.2f}"
 
 
+def _ordered_dtypes(rows: Sequence[Mapping[str, Any]]) -> list[str]:
+    present = {str(row["dtype"]) for row in rows}
+    ordered = [name for name in DTYPE_ORDER if name in present]
+    ordered.extend(sorted(present - set(ordered)))
+    return ordered
+
+
 def _plot_latency_vs_t(lookup: Mapping[tuple[Any, ...], Mapping[str, Any]], dest: Path) -> None:
     import matplotlib
 
@@ -1036,26 +1187,29 @@ def _plot_latency_vs_t(lookup: Mapping[tuple[Any, ...], Mapping[str, Any]], dest
     groups = sorted({(int(r["B"]), int(r["H"]), int(r["DK"]), int(r["DV"])) for r in rows})
     if not groups:
         return
+    dtypes_present = _ordered_dtypes(rows)
     methods_present = [m for m in KNOWN_METHODS if any(r["method"] == m and r["status"] == "ok" for r in rows)]
-    n_rows, n_cols = len(TIMING_MODES), len(groups)
+    row_keys = [(dtype_name, mode) for dtype_name in dtypes_present for mode in TIMING_MODES]
+    n_rows, n_cols = len(row_keys), len(groups)
     fig, axes = plt.subplots(
         n_rows,
         n_cols,
-        figsize=(3.9 * n_cols + 0.9, 3.35 * n_rows + 1.25),
+        figsize=(3.9 * n_cols + 1.1, 3.05 * n_rows + 1.5),
         squeeze=False,
         sharex=False,
     )
     extra_info = len({(g[1], g[2], g[3]) for g in groups}) > 1
+    all_ticks = sorted({int(r["T"]) for r in rows})
     legend_handles: dict[str, Any] = {}
-    for row_index, mode in enumerate(TIMING_MODES):
+    for row_index, (dtype_name, mode) in enumerate(row_keys):
         for col_index, (b, h, dk, dv) in enumerate(groups):
             ax = axes[row_index][col_index]
             _style_axes(ax)
             has_points = False
             for method in methods_present:
                 points = []
-                for t in sorted({int(r["T"]) for r in rows}):
-                    row = lookup.get((mode, method, b, h, t, dk, dv))
+                for t in all_ticks:
+                    row = lookup.get((dtype_name, mode, method, b, h, t, dk, dv))
                     if row is None or row["status"] != "ok" or not math.isfinite(row["median_ms"]):
                         continue
                     points.append((t, row))
@@ -1082,7 +1236,6 @@ def _plot_latency_vs_t(lookup: Mapping[tuple[Any, ...], Mapping[str, Any]], dest
             if has_points:
                 ax.set_xscale("log")
                 ax.set_yscale("log")
-                all_ticks = sorted({int(r["T"]) for r in rows})
                 ax.set_xticks(all_ticks)
                 ax.xaxis.set_major_formatter(ScalarFormatter())
                 ax.xaxis.set_minor_formatter(NullFormatter())
@@ -1093,7 +1246,7 @@ def _plot_latency_vs_t(lookup: Mapping[tuple[Any, ...], Mapping[str, Any]], dest
                     title += f"\nH = {h}, DK = {dk}, DV = {dv}"
                 ax.set_title(title, fontsize=10.5, color="#0F172A", pad=8)
             if col_index == 0:
-                ax.set_ylabel(MODE_AXIS_LABELS[mode], fontsize=9, color="#1F2937")
+                ax.set_ylabel(f"{dtype_name}\n{MODE_AXIS_LABELS[mode]}", fontsize=8.8, color="#1F2937")
             if row_index == n_rows - 1:
                 ax.set_xlabel("Sequence length T (tokens)", fontsize=9, color="#1F2937")
     if legend_handles:
@@ -1109,12 +1262,12 @@ def _plot_latency_vs_t(lookup: Mapping[tuple[Any, ...], Mapping[str, Any]], dest
             bbox_to_anchor=(0.5, 0.0),
         )
     fig.suptitle(
-        "GLA latency vs. sequence length (line = median, bars = IQR)",
+        "GLA latency vs. sequence length (line = median, bars = IQR; rows = dtype x timing mode)",
         fontsize=12,
         color="#0F172A",
         y=0.995,
     )
-    fig.tight_layout(rect=(0.0, 0.055, 1.0, 0.965))
+    fig.tight_layout(rect=(0.0, 0.045, 1.0, 0.975))
     _save_figure_atomic(fig, dest)
     plt.close(fig)
 
@@ -1133,6 +1286,7 @@ def _plot_speedup_summary(lookup: Mapping[tuple[Any, ...], Mapping[str, Any]], d
     )
     if not configs:
         return
+    dtypes_present = _ordered_dtypes(rows)
     speedup_series = (
         ("eager_torch", "speedup_vs_eager", "vs eager PyTorch", COLOR_TERRA),
         ("cuda_graph", "speedup_vs_cuda_graph", "vs CUDA Graph", COLOR_AMBER),
@@ -1140,110 +1294,114 @@ def _plot_speedup_summary(lookup: Mapping[tuple[Any, ...], Mapping[str, Any]], d
     )
     reference_names = {"cuda_graph": "CUDA Graph", "torch_compile": "torch.compile"}
     configured = {str(r["method"]) for r in rows}
-    missing_by_mode: dict[str, list[str]] = {}
-    for mode in TIMING_MODES:
-        missing = []
-        for method in ("cuda_graph", "torch_compile"):
-            if method not in configured:
-                continue
-            has_ok = any(
-                r["timing_mode"] == mode and r["method"] == method and r["status"] == "ok" for r in rows
-            )
-            if not has_ok:
-                missing.append(reference_names[method])
-        missing_by_mode[mode] = missing
 
-    fig, axes = plt.subplots(1, len(TIMING_MODES), figsize=(6.4 * len(TIMING_MODES), 4.5), squeeze=False)
+    n_rows, n_cols = len(dtypes_present), len(TIMING_MODES)
+    fig, axes = plt.subplots(n_rows, n_cols, figsize=(6.4 * n_cols, 4.55 * n_rows), squeeze=False)
     positions = np.arange(len(configs), dtype=np.float64)
     bar_width = 0.25
-    offsets = (-bar_width * 1.06, 0.0, bar_width * 1.06)
     multi_b = len({c[0] for c in configs}) > 1
     show_labels = len(configs) <= 4
-    for axis_index, mode in enumerate(TIMING_MODES):
-        ax = axes[0][axis_index]
-        _style_axes(ax)
-        series_values: dict[str, np.ndarray] = {}
-        finite_masks: dict[str, np.ndarray] = {}
-        for method, key, _label, _color in speedup_series:
-            values = []
-            for b, h, dk, dv, t in configs:
-                row = lookup.get((mode, "cuda_fused", b, h, t, dk, dv))
-                values.append(row[key] if row is not None and row["status"] == "ok" else float("nan"))
-            arr = np.asarray(values, dtype=np.float64)
-            series_values[method] = arr
-            finite_masks[method] = np.isfinite(arr) & (arr > 0)
-        if not any(finite_masks[m].any() for m in finite_masks):
-            ax.text(0.5, 0.5, "CUDA fused results unavailable", ha="center", va="center", color=COLOR_MUTED)
-            ax.set_xticks([])
-            ax.set_yticks([])
-            ax.set_title(MODE_LABELS[mode], fontsize=10.5, color="#0F172A", pad=8)
-            continue
-        all_finite: list[np.ndarray] = []
-        for (method, _key, label, color), offset in zip(speedup_series, offsets):
-            mask = finite_masks[method]
-            bars = np.where(mask, series_values[method], np.nan)
-            ax.bar(
-                positions + offset,
-                bars,
-                width=bar_width,
-                color=color,
-                label=label,
-                zorder=3,
+    for row_index, dtype_name in enumerate(dtypes_present):
+        for col_index, mode in enumerate(TIMING_MODES):
+            ax = axes[row_index][col_index]
+            _style_axes(ax)
+            series_values: dict[str, np.ndarray] = {}
+            finite_masks: dict[str, np.ndarray] = {}
+            for method, key, _label, _color in speedup_series:
+                values = []
+                for b, h, dk, dv, t in configs:
+                    row = lookup.get((dtype_name, mode, "cuda_fused", b, h, t, dk, dv))
+                    values.append(row[key] if row is not None and row["status"] == "ok" else float("nan"))
+                arr = np.asarray(values, dtype=np.float64)
+                series_values[method] = arr
+                finite_masks[method] = np.isfinite(arr) & (arr > 0)
+            panel_title = f"{MODE_LABELS[mode]} \u2014 {dtype_name}"
+            if not any(finite_masks[m].any() for m in finite_masks):
+                ax.text(0.5, 0.5, "CUDA fused results unavailable", ha="center", va="center", color=COLOR_MUTED)
+                ax.set_xticks([])
+                ax.set_yticks([])
+                ax.set_title(panel_title, fontsize=10.5, color="#0F172A", pad=8)
+                continue
+            present_series = [
+                entry for entry in speedup_series if entry[0] in configured and finite_masks[entry[0]].any()
+            ]
+            count = len(present_series)
+            slot_offsets = [(index - (count - 1) / 2.0) * bar_width * 1.06 for index in range(count)]
+            all_finite: list[np.ndarray] = []
+            for (method, _key, label, color), offset in zip(present_series, slot_offsets):
+                mask = finite_masks[method]
+                bars = np.where(mask, series_values[method], np.nan)
+                ax.bar(
+                    positions + offset,
+                    bars,
+                    width=bar_width,
+                    color=color,
+                    label=label,
+                    zorder=3,
+                )
+                finite_bars = bars[mask]
+                if finite_bars.size:
+                    all_finite.append(finite_bars)
+                    if show_labels:
+                        for x, value in zip(positions + offset, bars):
+                            if math.isfinite(value):
+                                ax.text(
+                                    x,
+                                    value * 1.12,
+                                    f"\u00d7{_fmt_compact(float(value))}",
+                                    ha="center",
+                                    va="bottom",
+                                    fontsize=6.6,
+                                    color=color,
+                                    zorder=4,
+                                )
+            ax.set_yscale("log")
+            finite_values = np.concatenate(all_finite)
+            low = max(min(1.0, float(finite_values.min())) * 0.7, 0.05)
+            high = float(finite_values.max()) * (3.8 if show_labels else 3.0)
+            ax.set_ylim(low, high)
+            ax.axhline(1.0, color=COLOR_MUTED, linestyle="--", linewidth=1.0, zorder=2)
+            ax.set_xticks(positions)
+            ax.set_xticklabels(
+                [f"B={c[0]}\nT={c[4]}" for c in configs] if multi_b else [f"T={c[4]}" for c in configs],
+                fontsize=7.6 if multi_b else 8,
             )
-            finite_bars = bars[mask]
-            if finite_bars.size:
-                all_finite.append(finite_bars)
-                if show_labels:
-                    for x, value in zip(positions + offset, bars):
-                        if math.isfinite(value):
-                            ax.text(
-                                x,
-                                value * 1.12,
-                                f"\u00d7{_fmt_compact(float(value))}",
-                                ha="center",
-                                va="bottom",
-                                fontsize=6.6,
-                                color=color,
-                                zorder=4,
-                            )
-        ax.set_yscale("log")
-        finite_values = np.concatenate(all_finite)
-        low = max(min(1.0, float(finite_values.min())) * 0.7, 0.05)
-        high = float(finite_values.max()) * (3.8 if show_labels else 3.0)
-        ax.set_ylim(low, high)
-        ax.axhline(1.0, color=COLOR_MUTED, linestyle="--", linewidth=1.0, zorder=2)
-        ax.set_xticks(positions)
-        ax.set_xticklabels(
-            [f"B={c[0]}\nT={c[4]}" for c in configs] if multi_b else [f"T={c[4]}" for c in configs],
-            fontsize=8,
-        )
-        ax.set_ylabel("CUDA fused speedup\n(reference median / kernel median, log)", fontsize=9, color="#1F2937")
-        title = MODE_LABELS[mode]
-        if missing_by_mode[mode]:
-            title += "\n" + ", ".join(missing_by_mode[mode]) + " unavailable in this run"
-        ax.set_title(title, fontsize=10.5, color="#0F172A", pad=30)
-        handles = [
-            Patch(facecolor=color, label=label)
-            for method, _key, label, color in speedup_series
-            if method in configured
-        ]
-        ax.legend(
-            handles=handles,
-            frameon=False,
-            fontsize=8,
-            loc="lower center",
-            bbox_to_anchor=(0.5, 1.005),
-            ncol=max(1, len(handles)),
-            columnspacing=1.3,
-            handlelength=1.2,
-        )
+            ax.set_ylabel("CUDA fused speedup\n(reference median / kernel median, log)", fontsize=9, color="#1F2937")
+            missing = []
+            for method in ("cuda_graph", "torch_compile"):
+                if method not in configured:
+                    continue
+                has_ok = any(
+                    r["dtype"] == dtype_name
+                    and r["timing_mode"] == mode
+                    and r["method"] == method
+                    and r["status"] == "ok"
+                    for r in rows
+                )
+                if not has_ok:
+                    missing.append(reference_names[method])
+            title = panel_title
+            if missing:
+                title += "\n" + ", ".join(missing) + " unavailable in this run"
+            ax.set_title(title, fontsize=10.5, color="#0F172A", pad=36 if missing else 24)
+            handles = [Patch(facecolor=entry[3], label=entry[2]) for entry in present_series]
+            ax.legend(
+                handles=handles,
+                frameon=False,
+                fontsize=8,
+                loc="lower center",
+                bbox_to_anchor=(0.5, 1.005),
+                ncol=max(1, len(handles)),
+                columnspacing=1.3,
+                handlelength=1.2,
+            )
     fig.suptitle(
         "CUDA fused GLA kernel speedup (reference median / kernel median; > 1 = faster)",
         fontsize=12,
         color="#0F172A",
-        y=0.99,
+        y=0.995,
     )
-    fig.tight_layout(rect=(0.0, 0.0, 1.0, 0.92))
+    fig.tight_layout(rect=(0.0, 0.0, 1.0, 0.94))
     _save_figure_atomic(fig, dest)
     plt.close(fig)
 

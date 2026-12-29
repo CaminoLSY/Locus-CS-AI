@@ -23,7 +23,7 @@
 |---|---|---|
 | [controlled_memory_probes](memory_mechanisms/controlled_memory_probes/) | Key-value overwrite (`K=8`, `d=32`, 3 seeds) | Gated linear attention: stale reads `0.442 → 0.047`, recall `0.817 → 0.974` |
 | [logit_lens_and_attention_diagnostics](inference_interventions/logit_lens_and_attention_diagnostics/) | Qwen2.5-0.5B-Instruct (`n=32`, 8 strengths) | Layer-18 steering: `0.531 → 0.906` at `alpha=0.10` (`KL=0.024`), `1.000` at `alpha=0.25` (`KL=0.153`) |
-| [fused_linear_attention_kernel](memory_mechanisms/fused_linear_attention_kernel/) | Fused CUDA GLA kernel (`H=8`, `B∈{1,4,16}`, `T∈{128,512,2048}`, `DK=DV=64`) | Fused CUDA vs. CUDA Graph `5.69–14.77×` device-resident (`1.37–3.48×` with H2D/D2H); max abs err `5.96e-7` |
+| [fused_linear_attention_kernel](memory_mechanisms/fused_linear_attention_kernel/) | Fused CUDA GLA kernel (`H=8`, `B∈{1,4,16}`, `T∈{128,512,2048}`, `DK=DV=64`) | Fused CUDA kernel (`fp32`/`bf16`/`fp16`); 0 sanitizer errors; 0 register spills (`sm_89`); benchmark results in study README |
 
 ## Results
 
@@ -48,20 +48,14 @@
 
 ### Fused CUDA gated linear attention kernel
 
-Single-kernel GLA forward with the state column held in registers (`DK, DV ∈ {64, 128}`), compared with an eager PyTorch timestep loop, `torch.compile`, and a CUDA Graph replay baseline under two separately reported timing modes: `device_resident` (CUDA events, pre-allocated GPU inputs) and `end_to_end_h2d_d2h` (CPU → GPU → CPU round trip, wall clock). CUDA Graph replay removes per-step Python and launch overhead without Triton, so `cuda_fused` vs. `cuda_graph` isolates the remaining benefit of register-resident state (no per-step global read/write of `S_t`). Kernel outputs match the PyTorch reference within `atol = rtol = 1e-4` (worst observed `4.77e-7`). Protocol, correctness tests, and reproduction commands: [memory_mechanisms/fused_linear_attention_kernel/README.md](memory_mechanisms/fused_linear_attention_kernel/README.md).
+Single-kernel GLA forward with the state column held in fp32 registers (`DK, DV ∈ {64, 128}`) and `float32`/`bfloat16`/`float16` storage (inputs converted to fp32 on load, outputs rounded to the storage dtype on store; the state accumulator is always fp32). The default build is a multi-architecture fatbin with `sm_80`, `sm_89`, and `sm_90` cubins plus `compute_90` PTX (`cuobjdump`-verified); the kernel was executed and verified on the NVIDIA GeForce RTX 4070 SUPER (`sm_89`), which is also the benchmark host, while the `sm_80`/`sm_90` cubins are structurally verified only. It is compared with an eager PyTorch timestep loop, `torch.compile` (per-step compiled loop; available when Triton is installed), and a CUDA Graph replay baseline under two separately reported timing modes: `device_resident` (CUDA events, pre-allocated GPU inputs) and `end_to_end_h2d_d2h` (CPU → GPU → CPU round trip, wall clock). CUDA Graph replay removes per-step Python and launch overhead without Triton, so `cuda_fused` vs. `cuda_graph` isolates the remaining benefit of register-resident state (no per-step global read/write of `S_t`). Kernel outputs match the fp32-accumulated PyTorch reference within per-dtype tolerances (`float32` `1e-4`, `bfloat16` `1e-2`, `float16` `1e-3`; worst observed errors `6.56e-7` / `1.95e-3` / `9.77e-4`). `compute-sanitizer` memcheck, racecheck, and initcheck all report zero errors on the GPU, and `ptxas -v` reports zero spill bytes for all 12 `sm_89` kernel variants (96 registers/thread at `DK = 64`, 165–168 at `DK = 128`). Nsight Compute hardware counters are blocked on this host (`ERR_NVGPUCTRPERM`), recorded honestly as unavailable. Verification reports: [ptxas registers/spills](memory_mechanisms/fused_linear_attention_kernel/results/ptxas_register_report.json), [sanitizer](memory_mechanisms/fused_linear_attention_kernel/results/sanitizer_report.json), [fatbin](memory_mechanisms/fused_linear_attention_kernel/results/nvcc_fatbin_report.json), [ncu status](memory_mechanisms/fused_linear_attention_kernel/results/ncu_memory_traffic.json). Protocol, correctness tests, and reproduction commands: [memory_mechanisms/fused_linear_attention_kernel/README.md](memory_mechanisms/fused_linear_attention_kernel/README.md).
 
 ![CUDA GLA kernel pipeline](assets/cuda-kernel-pipeline.svg)
-*Kernel pipeline: `B·H` blocks, `DV` threads per block, state column `s[DK]` in registers, shared-memory broadcast of `q_t, k_t, g_t`, output on the caller's CUDA stream.*
+*Kernel pipeline: `B·H` blocks, `DV` threads per block, state column `s[DK]` in fp32 registers, shared-memory broadcast of `q_t, k_t, g_t`, output on the caller's CUDA stream.*
 
-RTX 4070 SUPER results (`H=8`, `DK=DV=64`, 30 trials per cell): **5.69–14.77× faster than CUDA Graph replay** (and **143.1–454.6× faster than eager PyTorch**) device-resident; **1.37–3.48× faster than CUDA Graph** (**10.8–111.4×** over eager) end-to-end including H2D/D2H copies. `torch.compile` is `unavailable` on this Windows host (no Triton); full tables and raw trials in the [study README](memory_mechanisms/fused_linear_attention_kernel/README.md).
+<!-- BENCHMARK_RESULTS -->
 
-![Latency vs. T](memory_mechanisms/fused_linear_attention_kernel/results/latency_vs_T.png)
-*Kernel latency vs. sequence length `T` across batch sizes (`H = 8`, `DK = DV = 64`); both timing modes reported separately.*
-
-![Speedup summary](memory_mechanisms/fused_linear_attention_kernel/results/speedup_summary.png)
-*Speedup over eager PyTorch and over the launch-controlled CUDA Graph replay baseline.*
-
-All tables (per-seed, scaling, layer-wise): [RESULTS.md](RESULTS.md).
+The full matched benchmark for the current code (`float32` and `bfloat16`, `H = 8`, `B ∈ {1, 4, 16}`, `T ∈ {128, 512, 2048}`, `DK = DV = 64`, 5 warmup and per-engine timed trials, two timing modes) writes `benchmark_summary.csv`, `benchmark_trials.csv`, `benchmark_summary.json`, `manifest.json`, `latency_vs_T.png`, and `speedup_summary.png` under `memory_mechanisms/fused_linear_attention_kernel/results/`. All tables (per-seed, scaling, layer-wise): [RESULTS.md](RESULTS.md).
 
 ## Data
 
@@ -91,4 +85,4 @@ MIT License ([LICENSE](LICENSE)).
 
 ## 中文
 
-键值覆写探针（`K=8, d=32`）：门控线性注意力旧值误读 0.442 → 0.047、召回 0.817 → 0.974；Qwen2.5-0.5B-Instruct（n=32）第 18 层 steering：alpha=0.10 时冲突准确率 0.531 → 0.906（KL 0.024），alpha=0.25 达 1.000（KL 0.153）。融合 CUDA 门控线性注意力核（`DK, DV ∈ {64, 128}`，状态列常驻寄存器，独立动态库经 ctypes 在当前 CUDA 流上启动）：与 PyTorch 参考在 `atol = rtol = 1e-4` 下对齐（实测最大误差 `4.77e-7`），并以 `device_resident` / `end_to_end_h2d_d2h` 两种计时分别对比 `eager_torch`、`torch_compile`、`cuda_graph` 与 `cuda_fused` 四个引擎；CUDA Graph 回放去除逐步启动开销，因此 `cuda_fused` 相对 `cuda_graph` 的加速（`speedup_vs_cuda_graph`）单独衡量状态常驻寄存器的收益，RTX 4070 SUPER 实测设备常驻比 CUDA Graph 快 5.69–14.77×、比 eager 快 143.1–454.6×，含 H2D/D2H 往返比 CUDA Graph 快 1.37–3.48×（本机无 Triton，torch.compile 记为不可用）。全表见 [RESULTS.md](RESULTS.md)。
+键值覆写探针（`K=8, d=32`）：门控线性注意力旧值误读 0.442 → 0.047、召回 0.817 → 0.974；Qwen2.5-0.5B-Instruct（n=32）第 18 层 steering：alpha=0.10 时冲突准确率 0.531 → 0.906（KL 0.024），alpha=0.25 达 1.000（KL 0.153）。融合 CUDA 门控线性注意力核（`DK, DV ∈ {64, 128}`，`float32`/`bfloat16`/`float16` 存储、状态列常驻 fp32 寄存器并始终以 fp32 累加，独立动态库经 ctypes 在当前 CUDA 流上启动；默认多架构 fatbin 内嵌 `sm_80`/`sm_89`/`sm_90` cubin 与 `compute_90` PTX，实际在 RTX 4070 SUPER（`sm_89`）上运行与计时）：与 float32 累加的 PyTorch 参考在分类型容差（fp32 `1e-4`、bf16 `1e-2`、fp16 `1e-3`）下对齐，实测最大绝对误差分别为 `6.56e-7`、`1.95e-3`、`9.77e-4`；`compute-sanitizer` 的 memcheck/racecheck/initcheck 均为 0 错误，`ptxas` 报告 `sm_89` 上 12 个核函数变体均 0 字节 spill（`DK=64` 96 寄存器、`DK=128` 165–168 寄存器）；Nsight Compute 因本机无硬件计数器权限（`ERR_NVGPUCTRPERM`）如实记录为不可用。基准对 `float32` 与 `bfloat16` 分别以 `device_resident` / `end_to_end_h2d_d2h` 两种计时对比 `eager_torch`、`torch_compile`、`cuda_graph` 与 `cuda_fused` 四个引擎（`torch_compile` 在装有 Triton 的环境中按每步编译并计时），速度比均在相同存储类型、计时模式与形状内计算，最新完整结果写入 `results/` 并见 [RESULTS.md](RESULTS.md) 与各研究 README。

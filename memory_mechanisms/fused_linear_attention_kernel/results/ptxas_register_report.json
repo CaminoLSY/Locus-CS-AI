@@ -1,0 +1,123 @@
+{
+  "nvcc_version": "13.3.73",
+  "nvcc_release": "13.3",
+  "arch": "sm_89",
+  "compile_flags": "-O3 -std=c++17 -cubin -arch=sm_89 --ptxas-options=-v",
+  "kernel_count": 12,
+  "kernels": [
+    {
+      "label": "bf16_DK128_DV128",
+      "symbol": "_Z10gla_kernelI13__nv_bfloat16Li128ELi128EEvPKT_S3_S3_S3_PS1_i",
+      "registers_per_thread": 165,
+      "spill_store_bytes": 0,
+      "spill_load_bytes": 0,
+      "stack_frame_bytes": 0,
+      "smem_bytes_static": 1536
+    },
+    {
+      "label": "bf16_DK128_DV64",
+      "symbol": "_Z10gla_kernelI13__nv_bfloat16Li128ELi64EEvPKT_S3_S3_S3_PS1_i",
+      "registers_per_thread": 165,
+      "spill_store_bytes": 0,
+      "spill_load_bytes": 0,
+      "stack_frame_bytes": 0,
+      "smem_bytes_static": 1536
+    },
+    {
+      "label": "bf16_DK64_DV128",
+      "symbol": "_Z10gla_kernelI13__nv_bfloat16Li64ELi128EEvPKT_S3_S3_S3_PS1_i",
+      "registers_per_thread": 96,
+      "spill_store_bytes": 0,
+      "spill_load_bytes": 0,
+      "stack_frame_bytes": 0,
+      "smem_bytes_static": 768
+    },
+    {
+      "label": "bf16_DK64_DV64",
+      "symbol": "_Z10gla_kernelI13__nv_bfloat16Li64ELi64EEvPKT_S3_S3_S3_PS1_i",
+      "registers_per_thread": 96,
+      "spill_store_bytes": 0,
+      "spill_load_bytes": 0,
+      "stack_frame_bytes": 0,
+      "smem_bytes_static": 768
+    },
+    {
+      "label": "fp16_DK128_DV128",
+      "symbol": "_Z10gla_kernelI6__halfLi128ELi128EEvPKT_S3_S3_S3_PS1_i",
+      "registers_per_thread": 165,
+      "spill_store_bytes": 0,
+      "spill_load_bytes": 0,
+      "stack_frame_bytes": 0,
+      "smem_bytes_static": 1536
+    },
+    {
+      "label": "fp16_DK128_DV64",
+      "symbol": "_Z10gla_kernelI6__halfLi128ELi64EEvPKT_S3_S3_S3_PS1_i",
+      "registers_per_thread": 165,
+      "spill_store_bytes": 0,
+      "spill_load_bytes": 0,
+      "stack_frame_bytes": 0,
+      "smem_bytes_static": 1536
+    },
+    {
+      "label": "fp16_DK64_DV128",
+      "symbol": "_Z10gla_kernelI6__halfLi64ELi128EEvPKT_S3_S3_S3_PS1_i",
+      "registers_per_thread": 96,
+      "spill_store_bytes": 0,
+      "spill_load_bytes": 0,
+      "stack_frame_bytes": 0,
+      "smem_bytes_static": 768
+    },
+    {
+      "label": "fp16_DK64_DV64",
+      "symbol": "_Z10gla_kernelI6__halfLi64ELi64EEvPKT_S3_S3_S3_PS1_i",
+      "registers_per_thread": 96,
+      "spill_store_bytes": 0,
+      "spill_load_bytes": 0,
+      "stack_frame_bytes": 0,
+      "smem_bytes_static": 768
+    },
+    {
+      "label": "fp32_DK128_DV128",
+      "symbol": "_Z10gla_kernelIfLi128ELi128EEvPKT_S2_S2_S2_PS0_i",
+      "registers_per_thread": 168,
+      "spill_store_bytes": 0,
+      "spill_load_bytes": 0,
+      "stack_frame_bytes": 0,
+      "smem_bytes_static": 1536
+    },
+    {
+      "label": "fp32_DK128_DV64",
+      "symbol": "_Z10gla_kernelIfLi128ELi64EEvPKT_S2_S2_S2_PS0_i",
+      "registers_per_thread": 168,
+      "spill_store_bytes": 0,
+      "spill_load_bytes": 0,
+      "stack_frame_bytes": 0,
+      "smem_bytes_static": 1536
+    },
+    {
+      "label": "fp32_DK64_DV128",
+      "symbol": "_Z10gla_kernelIfLi64ELi128EEvPKT_S2_S2_S2_PS0_i",
+      "registers_per_thread": 96,
+      "spill_store_bytes": 0,
+      "spill_load_bytes": 0,
+      "stack_frame_bytes": 0,
+      "smem_bytes_static": 768
+    },
+    {
+      "label": "fp32_DK64_DV64",
+      "symbol": "_Z10gla_kernelIfLi64ELi64EEvPKT_S2_S2_S2_PS0_i",
+      "registers_per_thread": 96,
+      "spill_store_bytes": 0,
+      "spill_load_bytes": 0,
+      "stack_frame_bytes": 0,
+      "smem_bytes_static": 768
+    }
+  ],
+  "all_zero_spill": true,
+  "code_pin": {
+    "memory_mechanisms/fused_linear_attention_kernel/src/fused_linear_attention_kernel/cuda/gla.cu": "c4792a84b5d9dbc3c0b9dd6b8ce3d5d99ab6d0b5576da3e0d21ca5a03d58bd88",
+    "memory_mechanisms/fused_linear_attention_kernel/src/fused_linear_attention_kernel/kernel.py": "f1c928e1a6a7374a0167ebaee0c92b2b7d743e5479203e4c9efa41de122192b2",
+    "memory_mechanisms/fused_linear_attention_kernel/src/fused_linear_attention_kernel/regcheck.py": "779df7d456c03fb396c0aebd146afdb1c3f5a9a2f369184a62fbf941131f1f95"
+  }
+}

@@ -144,39 +144,18 @@ Raw files: `results/final_accuracy.csv`, `results/logit_lens_by_layer.csv`, `res
 
 ## 3. Fused CUDA gated linear attention kernel
 
-Protocol: register-resident CUDA kernel vs. eager PyTorch, `torch.compile`, and a CUDA Graph replay baseline (`cuda_graph`: static-buffer eager loop captured once per shape and replayed; launch-controlled comparison that isolates register-resident state) on `H = 8`, `B ∈ {1, 4, 16}`, `T ∈ {128, 512, 2048}`, `DK = DV = 64` (NVIDIA GeForce RTX 4070 SUPER, 5 warmup + 30 timed trials per engine, shape, and timing mode). Two timing modes are reported separately and never combined: `device_resident` (CUDA events, pre-allocated GPU inputs) and `end_to_end_h2d_d2h` (CPU → GPU → CPU round trip, synchronized wall clock). Config: `memory_mechanisms/fused_linear_attention_kernel/configs/full.yaml`.
+Protocol: register-resident CUDA kernel (`float32`/`bfloat16`/`float16` storage; fp32 state accumulation) vs. eager PyTorch, `torch.compile` (per-step compiled loop; available when Triton is installed), and a CUDA Graph replay baseline (`cuda_graph`: static-buffer eager loop captured once per shape and dtype and replayed; launch-controlled comparison that isolates register-resident state). The full grid in `memory_mechanisms/fused_linear_attention_kernel/configs/full.yaml` runs `H = 8`, `B ∈ {1, 4, 16}`, `T ∈ {128, 512, 2048}`, `DK = DV = 64`, dtypes `[float32, bfloat16]`, 5 warmup calls and explicit per-engine timed trials (`eager_torch` 15, `torch_compile` 15, `cuda_graph` 30, `cuda_fused` 50) on an NVIDIA GeForce RTX 4070 SUPER (`sm_89`). Two timing modes are reported separately and never combined: `device_resident` (CUDA events, pre-allocated GPU inputs) and `end_to_end_h2d_d2h` (CPU → GPU → CPU round trip, synchronized wall clock). Correctness uses `gla_reference` per dtype (fp32 accumulator, output cast to storage dtype) with tolerances `float32` `1e-4`, `bfloat16` `1e-2`, `float16` `1e-3` (`atol = rtol`); speedups are computed within the same dtype, timing mode, and shape.
 
-Hardware: NVIDIA GeForce RTX 4070 SUPER, torch `2.13.0+cu126`, `nvcc` `13.3.73`; 5 warmup + 30 trials per cell. All `cuda_fused` and `cuda_graph` rows pass `allclose` at `atol = rtol = 1e-4` (`cuda_fused` max abs error `2.98e-7–5.96e-7`). `torch.compile` rows are `unavailable` (Triton not installed on this host); timings for it are therefore omitted from the tables below.
+### Committed verification reports (`sm_89`, RTX 4070 SUPER)
 
-### Device-resident (`device_resident`: CUDA events, pre-allocated GPU inputs)
+- [results/ptxas_register_report.json](memory_mechanisms/fused_linear_attention_kernel/results/ptxas_register_report.json) — `nvcc` 13.3.73, `ptxas -v` on `sm_89`, 12 kernel variants (3 dtypes × 4 `(DK, DV)` shapes), **0 spill stores / 0 spill loads / 0 stack frame bytes for every variant** (`all_zero_spill: true`); registers/thread: 96 for `DK = 64` (all dtypes), 168 for fp32 `DK = 128`, 165 for bf16/fp16 `DK = 128`; static shared memory 768 B (`DK = 64`) / 1536 B (`DK = 128`).
+- [results/sanitizer_report.json](memory_mechanisms/fused_linear_attention_kernel/results/sanitizer_report.json) — `compute-sanitizer` 2026.2.1.0: `memcheck` exit 0 / 0 errors, `racecheck` exit 0 / 0 hazards, `initcheck` exit 0 / 0 errors on five deterministic GPU cases (fp32 64x64, fp32 128x128, bf16, fp16, non-contiguous bf16).
+- [results/nvcc_fatbin_report.json](memory_mechanisms/fused_linear_attention_kernel/results/nvcc_fatbin_report.json) — requested and embedded ELF targets `sm_80`, `sm_89`, `sm_90` (6 ELF files) plus `compute_90` PTX; `cuobjdump_verified: true`; executed on `sm_89 (NVIDIA GeForce RTX 4070 SUPER)`; `sm_80`/`sm_90` are structurally verified only (not run on A100/H100 hardware).
+- [results/ncu_memory_traffic.json](memory_mechanisms/fused_linear_attention_kernel/results/ncu_memory_traffic.json) — `status: "unavailable"`, `reason_code: "nvidia_counter_permission"`: Nsight Compute returned `ERR_NVGPUCTRPERM` (GPU performance counters not accessible to this user on this host). No measured DRAM traffic is claimed; `analytic_state_hbm_bytes` is an analytic formula.
 
-| B | T | Eager PyTorch (ms) | CUDA Graph (ms) | Fused CUDA (ms, median [IQR]) | Fused vs. Graph | Fused vs. Eager |
-|---:|---:|---:|---:|---:|---:|---:|
-| 1 | 128 | 35.19 | 0.725 | 0.127 [0.003] | 5.69× | 276.2× |
-| 1 | 512 | 123.55 | 2.887 | 0.317 [0.004] | 9.09× | 389.2× |
-| 1 | 2048 | 507.65 | 12.103 | 1.117 [0.026] | 10.84× | 454.6× |
-| 4 | 128 | 31.72 | 1.834 | 0.222 [0.020] | 8.27× | 143.1× |
-| 4 | 512 | 111.89 | 3.468 | 0.339 [0.006] | 10.24× | 330.4× |
-| 4 | 2048 | 471.50 | 14.839 | 1.748 [0.018] | 8.49× | 269.7× |
-| 16 | 128 | 28.98 | 2.321 | 0.157 [0.012] | 14.77× | 184.3× |
-| 16 | 512 | 123.05 | 6.831 | 0.528 [0.007] | 12.93× | 233.0× |
-| 16 | 2048 | 463.45 | 25.998 | 1.982 [0.041] | 13.11× | 233.8× |
+### Benchmark outputs
 
-### End-to-end round trip (`end_to_end_h2d_d2h`: CPU → GPU → CPU wall clock)
-
-| B | T | Eager PyTorch (ms) | CUDA Graph (ms) | Fused CUDA (ms, median [IQR]) | Fused vs. Graph | Fused vs. Eager |
-|---:|---:|---:|---:|---:|---:|---:|
-| 1 | 128 | 34.53 | 1.058 | 0.508 [0.031] | 2.08× | 68.0× |
-| 1 | 512 | 126.05 | 3.723 | 1.308 [0.073] | 2.85× | 96.3× |
-| 1 | 2048 | 459.84 | 14.378 | 4.128 [0.982] | 3.48× | 111.4× |
-| 4 | 128 | 29.74 | 3.348 | 2.355 [0.127] | 1.42× | 12.6× |
-| 4 | 512 | 124.74 | 5.936 | 2.583 [0.123] | 2.30× | 48.3× |
-| 4 | 2048 | 477.14 | 22.712 | 9.372 [0.935] | 2.42× | 50.9× |
-| 16 | 128 | 33.38 | 4.260 | 3.103 [0.315] | 1.37× | 10.8× |
-| 16 | 512 | 125.04 | 14.464 | 8.299 [1.183] | 1.74× | 15.1× |
-| 16 | 2048 | 510.44 | 56.834 | 35.213 [3.503] | 1.61× | 14.5× |
-
-Raw files: `memory_mechanisms/fused_linear_attention_kernel/results/benchmark_summary.csv`, `benchmark_summary.json`, `benchmark_trials.csv` (1,620 raw trial rows), `manifest.json` (with `code_pin`); figures `memory_mechanisms/fused_linear_attention_kernel/results/latency_vs_T.png` and `speedup_summary.png`. Protocol and commands: [kernel study README](memory_mechanisms/fused_linear_attention_kernel/README.md).
+The fp32-only benchmark files committed before the mixed-precision/multi-architecture change were removed because the `code_pin` of `benchmark.py`, `kernel.py`, and `gla.cu` no longer matched. The full matched run for the current code writes `memory_mechanisms/fused_linear_attention_kernel/results/benchmark_summary.csv`, `benchmark_summary.json`, `benchmark_trials.csv`, `manifest.json` (environment, config, per-engine status, `code_pin`), and the figures `latency_vs_T.png` (rows = dtype × timing mode, columns = shape groups) and `speedup_summary.png` (panels = dtype × timing mode; `cuda_fused` speedup over each available reference). The benchmark result tables/figures are inserted into the study README at its `<!-- BENCHMARK_RESULTS -->` marker from that run. Protocol and commands: [kernel study README](memory_mechanisms/fused_linear_attention_kernel/README.md).
 
 ## Notes
 

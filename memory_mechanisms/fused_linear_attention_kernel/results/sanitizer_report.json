@@ -1,0 +1,49 @@
+{
+  "sanitizer_version": "2026.2.1.0",
+  "tools": [
+    {
+      "tool": "memcheck",
+      "exit_code": 0,
+      "errors_reported": 0,
+      "passed": true,
+      "tested_shapes": [
+        "fp32_DK64_DV64_B2_H2_T17",
+        "fp32_DK128_DV128_B1_H2_T9",
+        "bf16_DK64_DV64_B2_H2_T17",
+        "fp16_DK64_DV64_B2_H2_T17",
+        "bf16_DK64_DV64_noncontiguous_B2_H2_T20"
+      ]
+    },
+    {
+      "tool": "racecheck",
+      "exit_code": 0,
+      "errors_reported": 0,
+      "passed": true,
+      "tested_shapes": [
+        "fp32_DK64_DV64_B2_H2_T17",
+        "fp32_DK128_DV128_B1_H2_T9",
+        "bf16_DK64_DV64_B2_H2_T17",
+        "fp16_DK64_DV64_B2_H2_T17",
+        "bf16_DK64_DV64_noncontiguous_B2_H2_T20"
+      ]
+    },
+    {
+      "tool": "initcheck",
+      "exit_code": 0,
+      "errors_reported": 0,
+      "passed": true,
+      "tested_shapes": [
+        "fp32_DK64_DV64_B2_H2_T17",
+        "fp32_DK128_DV128_B1_H2_T9",
+        "bf16_DK64_DV64_B2_H2_T17",
+        "fp16_DK64_DV64_B2_H2_T17",
+        "bf16_DK64_DV64_noncontiguous_B2_H2_T20"
+      ]
+    }
+  ],
+  "code_pin": {
+    "memory_mechanisms/fused_linear_attention_kernel/src/fused_linear_attention_kernel/cuda/gla.cu": "c4792a84b5d9dbc3c0b9dd6b8ce3d5d99ab6d0b5576da3e0d21ca5a03d58bd88",
+    "memory_mechanisms/fused_linear_attention_kernel/src/fused_linear_attention_kernel/kernel.py": "f1c928e1a6a7374a0167ebaee0c92b2b7d743e5479203e4c9efa41de122192b2",
+    "memory_mechanisms/fused_linear_attention_kernel/src/fused_linear_attention_kernel/sanitizer_check.py": "0b1ae35312094800ec98f3b8602e81949731fb235e78c7083e7f7791acc4a868"
+  }
+}

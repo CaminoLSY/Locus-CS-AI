@@ -1,0 +1,12 @@
+{
+  "status": "unavailable",
+  "reason_code": "nvidia_counter_permission",
+  "detail": "Nsight Compute reported ERR_NVGPUCTRPERM: GPU performance counters are not accessible to this user on this host.",
+  "ncu_version": "2026.2.1.0",
+  "code_pin": {
+    "memory_mechanisms/fused_linear_attention_kernel/src/fused_linear_attention_kernel/cuda/gla.cu": "c4792a84b5d9dbc3c0b9dd6b8ce3d5d99ab6d0b5576da3e0d21ca5a03d58bd88",
+    "memory_mechanisms/fused_linear_attention_kernel/src/fused_linear_attention_kernel/kernel.py": "f1c928e1a6a7374a0167ebaee0c92b2b7d743e5479203e4c9efa41de122192b2",
+    "memory_mechanisms/fused_linear_attention_kernel/src/fused_linear_attention_kernel/ncu_check.py": "f3756360ca02aef3e46bd22dd25ff4c35dcbb39181256a50bc9fbb0f64c32331",
+    "memory_mechanisms/fused_linear_attention_kernel/src/fused_linear_attention_kernel/reference.py": "532737ca3dcce09f0c5820fe64fc1ddbaeff1103236f13c9bcd7df84b69ee8a4"
+  }
+}

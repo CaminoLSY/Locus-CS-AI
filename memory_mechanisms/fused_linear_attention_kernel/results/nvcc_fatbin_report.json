@@ -1,0 +1,31 @@
+{
+  "nvcc_version": "13.3.73",
+  "nvcc_release": "13.3",
+  "target_arches_requested": [
+    "sm_80",
+    "sm_89",
+    "sm_90"
+  ],
+  "embedded_elf_targets": [
+    "sm_80",
+    "sm_89",
+    "sm_90"
+  ],
+  "elf_file_count": 6,
+  "ptx_targets": [
+    "compute_90"
+  ],
+  "ptx_embedded": true,
+  "cuobjdump_verified": true,
+  "device_tested": "sm_89 (NVIDIA GeForce RTX 4070 SUPER)",
+  "executed_and_benchmarked_on": "sm_89 (NVIDIA GeForce RTX 4070 SUPER)",
+  "other_arches_structurally_verified_only": [
+    "sm_80",
+    "sm_90"
+  ],
+  "code_pin": {
+    "memory_mechanisms/fused_linear_attention_kernel/src/fused_linear_attention_kernel/cuda/gla.cu": "c4792a84b5d9dbc3c0b9dd6b8ce3d5d99ab6d0b5576da3e0d21ca5a03d58bd88",
+    "memory_mechanisms/fused_linear_attention_kernel/src/fused_linear_attention_kernel/fatbin_check.py": "3039ee8eae1b7396b6c5830bdc2967328d1ebf0e5aa2551d007234420c25f841",
+    "memory_mechanisms/fused_linear_attention_kernel/src/fused_linear_attention_kernel/kernel.py": "f1c928e1a6a7374a0167ebaee0c92b2b7d743e5479203e4c9efa41de122192b2"
+  }
+}

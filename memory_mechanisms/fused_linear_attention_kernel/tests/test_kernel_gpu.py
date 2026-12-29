@@ -1,13 +1,19 @@
 """GPU tests: CUDA kernel parity with the reference, properties, streams, and invalid inputs."""
+import os
+
 import pytest
 import torch
 from fused_linear_attention_kernel.kernel import SUPPORTED_SHAPES, gla_cuda
-from fused_linear_attention_kernel.reference import gla_reference, make_gla_inputs
+from fused_linear_attention_kernel.reference import gla_loop, gla_reference, make_gla_inputs
 
 pytestmark = pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA GPU required")
 
 ATOL = 1e-4
 RTOL = 1e-4
+MIXED_PRECISION_TOLERANCES = {
+    torch.bfloat16: (1e-2, 1e-2),
+    torch.float16: (1e-3, 1e-3),
+}
 
 
 def _max_abs_err(out: torch.Tensor, ref: torch.Tensor) -> float:
@@ -167,3 +173,110 @@ def test_invalid_inputs_raise_value_error():
 
     with pytest.raises(ValueError, match="v must have shape"):
         gla_cuda(q, k, g, v[:, :, :4, :])
+
+
+@pytest.mark.parametrize("dtype", [torch.bfloat16, torch.float16], ids=["bf16", "fp16"])
+@pytest.mark.parametrize("t", [1, 37, 257])
+@pytest.mark.parametrize("dk,dv", sorted(SUPPORTED_SHAPES))
+def test_mixed_precision_parity_with_reference(dtype, dk, dv, t):
+    """bfloat16/float16 inputs keep an fp32 accumulator and match the reference within dtype tolerance."""
+    atol, rtol = MIXED_PRECISION_TOLERANCES[dtype]
+    q, k, g, v = make_gla_inputs(2, 3, t, dk, dv, device="cuda", seed=1000 * dk + 10 * dv + t, dtype=dtype)
+    ref = gla_reference(q, k, g, v)
+    out = gla_cuda(q, k, g, v)
+    assert out.shape == ref.shape == v.shape
+    assert out.dtype == dtype
+    assert out.is_contiguous()
+    err = _max_abs_err(out, ref)
+    assert err <= atol, f"max_abs_err={err:.3e} for {dtype} DK={dk}, DV={dv}, T={t}"
+    assert torch.allclose(out.float(), ref.float(), atol=atol, rtol=rtol)
+    # The storage-dtype eager loop differs only within the same mixed-precision tolerance.
+    loop = gla_loop(q, k, g, v)
+    assert torch.allclose(out.float(), loop.float(), atol=atol, rtol=rtol)
+
+
+@pytest.mark.parametrize("dtype", [torch.bfloat16, torch.float16], ids=["bf16", "fp16"])
+def test_mixed_precision_non_contiguous_slices(dtype):
+    """Non-contiguous bf16/fp16 slices are copied by PyTorch and match the fp32-accumulated reference."""
+    atol, rtol = MIXED_PRECISION_TOLERANCES[dtype]
+    q_big, k_big, g_big, v_big = make_gla_inputs(3, 8, 192, 64, 128, device="cuda", seed=42, dtype=dtype)
+    q = q_big[:, ::2, ::2, :]
+    k = k_big[:, ::2, ::2, :]
+    g = g_big[:, ::2, ::2, :]
+    v = v_big[:, ::2, ::2, :64]
+    for tensor in (q, k, g, v):
+        assert not tensor.is_contiguous()
+    ref = gla_reference(q, k, g, v)
+    out = gla_cuda(q, k, g, v)
+    assert out.dtype == dtype and out.is_contiguous()
+    assert out.shape == (3, 4, 96, 64)
+    assert torch.allclose(out.float(), ref.float(), atol=atol, rtol=rtol)
+
+
+@pytest.mark.parametrize("dtype", [torch.bfloat16, torch.float16], ids=["bf16", "fp16"])
+def test_mixed_precision_non_default_cuda_stream_ordering(dtype):
+    """Mixed-precision launches follow the current PyTorch CUDA stream."""
+    atol, rtol = MIXED_PRECISION_TOLERANCES[dtype]
+    q, k, g, v = make_gla_inputs(2, 2, 64, 64, 64, device="cuda", seed=43, dtype=dtype)
+    stream = torch.cuda.Stream()
+    with torch.cuda.stream(stream):
+        q_scaled = q * 2.0
+        out = gla_cuda(q_scaled, k, g, v)
+    stream.synchronize()
+    expected = gla_reference(q_scaled, k, g, v)
+    assert out.dtype == dtype
+    assert torch.allclose(out.float(), expected.float(), atol=atol, rtol=rtol)
+
+
+def test_mixed_precision_empty_sequence_and_batch():
+    """T = 0 and B = 0 return correctly shaped empty bf16/fp16 outputs without launching."""
+    for dtype in (torch.bfloat16, torch.float16):
+        q, k, g, v = make_gla_inputs(2, 2, 0, 64, 64, device="cuda", seed=44, dtype=dtype)
+        out = gla_cuda(q, k, g, v)
+        assert out.shape == (2, 2, 0, 64) and out.dtype == dtype
+        q, k, g, v = make_gla_inputs(0, 2, 4, 64, 64, device="cuda", seed=45, dtype=dtype)
+        out = gla_cuda(q, k, g, v)
+        assert out.shape == (0, 2, 4, 64) and out.dtype == dtype
+
+
+def test_mixed_precision_dtype_mismatch_raises_value_error():
+    """Mixing float32, bfloat16, and float16 inputs raises ValueError before any launch."""
+    q, k, g, v = make_gla_inputs(1, 2, 8, 64, 64, device="cuda", seed=46, dtype=torch.bfloat16)
+    with pytest.raises(ValueError, match="share one dtype"):
+        gla_cuda(q, k.float(), g, v)
+    with pytest.raises(ValueError, match="share one dtype"):
+        gla_cuda(q.float(), k.float(), g.float(), v)
+    with pytest.raises(ValueError, match="share one dtype"):
+        gla_cuda(q, k, g.half(), v)
+
+
+def test_fatbin_loads_on_device_and_report_matches_embedded_targets():
+    """The cached multi-arch fatbin runs on the current device and embeds the default targets."""
+    from fused_linear_attention_kernel.fatbin_check import generate_report
+
+    report = generate_report()
+    assert report["cuobjdump_verified"] is True
+    assert report["ptx_embedded"] is True
+    assert {"sm_80", "sm_89", "sm_90"} <= set(report["embedded_elf_targets"])
+    major, minor = torch.cuda.get_device_capability(0)
+    current = f"sm_{major}{minor}"
+    assert current in report["embedded_elf_targets"]
+    assert report["device_tested"] is not None and report["device_tested"].startswith(current)
+    q, k, g, v = make_gla_inputs(1, 2, 8, 64, 64, device="cuda", seed=47)
+    out = gla_cuda(q, k, g, v)
+    assert torch.allclose(out, gla_reference(q, k, g, v), atol=ATOL, rtol=RTOL)
+
+
+@pytest.mark.skipif(
+    os.environ.get("LOCUS_RUN_SANITIZER_TESTS") != "1",
+    reason="set LOCUS_RUN_SANITIZER_TESTS=1 to run compute-sanitizer under pytest",
+)
+def test_compute_sanitizer_memcheck_opt_in():
+    """Opt-in GPU check: the sanitizer worker passes memcheck with zero errors."""
+    from fused_linear_attention_kernel.sanitizer_check import generate_report
+
+    report = generate_report(tools=("memcheck",))
+    assert len(report["tools"]) == 1
+    assert report["tools"][0]["tool"] == "memcheck"
+    assert report["tools"][0]["passed"] is True
+    assert report["tools"][0]["errors_reported"] == 0

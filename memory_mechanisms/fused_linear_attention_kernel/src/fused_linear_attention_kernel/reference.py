@@ -8,8 +8,11 @@ channels::
     o_t = S_t^T q_t                            (DV,)
 
 ``q, k, g`` have shape ``(B, H, T, DK)`` and ``v`` has shape ``(B, H, T, DV)``.
-The reference runs unchanged on CPU or CUDA and is used both as the numerical
-oracle and as the CPU-only implementation.
+Inputs may be float32, bfloat16, or float16 (all four tensors must share one
+dtype). ``gla_reference`` always accumulates the state and readout in float32
+and rounds the final per-step output back to the input dtype, matching the CUDA
+kernel's fp32 state accumulator. The reference runs unchanged on CPU or CUDA
+and is used both as the numerical oracle and as the CPU-only implementation.
 """
 from __future__ import annotations
 
@@ -17,6 +20,8 @@ import math
 from typing import Iterable
 
 import torch
+
+SUPPORTED_DTYPES: tuple[torch.dtype, ...] = (torch.float32, torch.bfloat16, torch.float16)
 
 
 def validate_gla_inputs(
@@ -27,11 +32,12 @@ def validate_gla_inputs(
     *,
     supported_dk_dv: Iterable[tuple[int, int]] | None = None,
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
-    """Validate dtype/shape/device and return contiguous float32 tensors.
+    """Validate dtype/shape/device and return contiguous tensors in their input dtype.
 
     Non-contiguous inputs are accepted and made contiguous. Raises ``TypeError``
     for non-tensors and ``ValueError`` for any shape, dtype, device, or channel
-    mismatch.
+    mismatch. Supported dtypes are float32, bfloat16, and float16; all four
+    tensors must share the same dtype.
     """
     names = ("q", "k", "g", "v")
     tensors = (q, k, g, v)
@@ -40,8 +46,13 @@ def validate_gla_inputs(
             raise TypeError(f"{name} must be a torch.Tensor, got {type(tensor).__name__}")
         if tensor.ndim != 4:
             raise ValueError(f"{name} must be 4-D (B, H, T, D), got shape {tuple(tensor.shape)}")
-        if tensor.dtype != torch.float32:
-            raise ValueError(f"{name} must be float32, got {tensor.dtype}")
+        if tensor.dtype not in SUPPORTED_DTYPES:
+            raise ValueError(f"{name} must be float32, bfloat16, or float16, got {tensor.dtype}")
+    if not (q.dtype == k.dtype == g.dtype == v.dtype):
+        raise ValueError(
+            "all inputs must share one dtype (float32, bfloat16, or float16); "
+            f"got q={q.dtype}, k={k.dtype}, g={g.dtype}, v={v.dtype}"
+        )
     if not (q.shape == k.shape == g.shape):
         raise ValueError(
             "q, k, g must share shape (B, H, T, DK); "
@@ -71,7 +82,12 @@ def gla_loop(
     g: torch.Tensor,
     v: torch.Tensor,
 ) -> torch.Tensor:
-    """Straightforward timestep loop without input validation (eager/compiled baseline)."""
+    """Straightforward timestep loop without input validation (eager/compiled baseline).
+
+    All arithmetic runs in the input dtype (so bfloat16/float16 inputs are a
+    true low-precision eager baseline). Use ``gla_reference`` for the fp32
+    accumulator oracle.
+    """
     b, h, t, dk = q.shape
     dv = v.shape[-1]
     if t == 0:
@@ -94,9 +110,10 @@ def gla_reference(
     g: torch.Tensor,
     v: torch.Tensor,
 ) -> torch.Tensor:
-    """Validated PyTorch reference implementation of gated linear attention."""
+    """Validated PyTorch reference: fp32 state/readout accumulation, output cast to input dtype."""
     q, k, g, v = validate_gla_inputs(q, k, g, v)
-    return gla_loop(q, k, g, v)
+    out = gla_loop(q.float(), k.float(), g.float(), v.float())
+    return out.to(q.dtype)
 
 
 def make_gla_inputs(
@@ -109,12 +126,14 @@ def make_gla_inputs(
     device: str | torch.device = "cpu",
     seed: int = 0,
     gate_shift: float = 0.0,
+    dtype: torch.dtype = torch.float32,
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
     """Deterministic synthetic ``(q, k, g, v)`` inputs for tests and benchmarks.
 
     ``q`` and ``k`` are scaled by ``DK ** -0.5``, ``g = sigmoid(randn + gate_shift)``
-    so decay lies in ``(0, 1)``, and ``v`` is standard normal. Values are drawn on
-    CPU so the same seed yields identical tensors on every device.
+    so decay lies in ``(0, 1)``, and ``v`` is standard normal. Values are drawn
+    in float32 on CPU so the same seed yields identical tensors on every device
+    and dtype (the float32 tensors are cast to ``dtype`` after generation).
     """
     gen = torch.Generator(device="cpu")
     gen.manual_seed(seed)
@@ -123,5 +142,5 @@ def make_gla_inputs(
     k = torch.randn((b, h, t, dk), generator=gen) * scale
     g = torch.sigmoid(torch.randn((b, h, t, dk), generator=gen) + gate_shift)
     v = torch.randn((b, h, t, dv), generator=gen)
-    q, k, g, v = (x.to(device=device, dtype=torch.float32).contiguous() for x in (q, k, g, v))
+    q, k, g, v = (x.to(device=device, dtype=dtype).contiguous() for x in (q, k, g, v))
     return q, k, g, v

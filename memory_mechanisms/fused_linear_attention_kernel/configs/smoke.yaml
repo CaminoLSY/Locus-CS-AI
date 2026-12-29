@@ -1,5 +1,6 @@
 seed: 0
 device: cuda
+dtypes: [float32, bfloat16]
 grid:
   B: [1, 4]
   H: [8]
@@ -14,5 +15,9 @@ correctness:
   enabled: true
   atol: 1.0e-4
   rtol: 1.0e-4
+  tolerances:
+    float32: {atol: 1.0e-4, rtol: 1.0e-4}
+    bfloat16: {atol: 1.0e-2, rtol: 1.0e-2}
+    float16: {atol: 1.0e-3, rtol: 1.0e-3}
 output_dir: results_smoke
 save_figures: true

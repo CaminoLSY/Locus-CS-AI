@@ -1,7 +1,12 @@
 """CPU tests for the PyTorch GLA reference: identities, limits, and validation."""
 import pytest
 import torch
-from fused_linear_attention_kernel.reference import gla_reference, make_gla_inputs, validate_gla_inputs
+from fused_linear_attention_kernel.reference import (
+    gla_loop,
+    gla_reference,
+    make_gla_inputs,
+    validate_gla_inputs,
+)
 
 
 def _manual_gla_float64(q, k, g, v):
@@ -131,7 +136,7 @@ def test_validation_rejects_mismatched_dk():
 
 
 def test_validation_rejects_wrong_shape_dtype_and_ndim():
-    """Exception: bad v shape, non-float32 dtype, wrong rank, and non-tensors fail cleanly."""
+    """Exception: bad v shape, unsupported dtype, wrong rank, and non-tensors fail cleanly."""
     q, k, g, v = make_gla_inputs(1, 2, 3, 8, 4, seed=10)
     with pytest.raises(ValueError, match="v must have shape"):
         validate_gla_inputs(q, k, g, v[:, :, :2, :])
@@ -141,3 +146,37 @@ def test_validation_rejects_wrong_shape_dtype_and_ndim():
         validate_gla_inputs(q[0], k, g, v)
     with pytest.raises(TypeError, match="torch.Tensor"):
         validate_gla_inputs(q, k, g, None)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("dtype", [torch.bfloat16, torch.float16], ids=["bf16", "fp16"])
+def test_reference_mixed_precision_accumulates_in_float32(dtype):
+    """bfloat16/float16 reference equals the fp32-accumulated result cast to the storage dtype."""
+    q, k, g, v = make_gla_inputs(2, 2, 9, 8, 6, seed=21, dtype=dtype)
+    out = gla_reference(q, k, g, v)
+    assert out.dtype == dtype
+    expected = gla_loop(q.float(), k.float(), g.float(), v.float()).to(dtype)
+    assert torch.equal(out, expected)
+    # Casting back from float32 matches calling the float32 reference on promoted inputs.
+    assert torch.equal(out, gla_reference(q.float(), k.float(), g.float(), v.float()).to(dtype))
+
+
+@pytest.mark.parametrize("dtype", [torch.bfloat16, torch.float16], ids=["bf16", "fp16"])
+def test_validation_accepts_mixed_precision_and_rejects_mixed_dtypes(dtype):
+    """All four inputs may share bf16/fp16; mixing dtypes raises a clear ValueError."""
+    q, k, g, v = make_gla_inputs(1, 2, 5, 8, 4, seed=22, dtype=dtype)
+    qc, kc, gc, vc = validate_gla_inputs(q, k, g, v)
+    assert all(t.dtype == dtype and t.is_contiguous() for t in (qc, kc, gc, vc))
+    with pytest.raises(ValueError, match="share one dtype"):
+        validate_gla_inputs(q.float(), k, g, v)
+    with pytest.raises(ValueError, match="share one dtype"):
+        gla_reference(q, k, g, v.half() if dtype == torch.bfloat16 else v.bfloat16())
+
+
+def test_make_gla_inputs_dtype_cast_is_seeded():
+    """Same seed gives identical values across dtypes up to the cast."""
+    q32, k32, g32, v32 = make_gla_inputs(1, 2, 5, 8, 4, seed=23)
+    for dtype in (torch.bfloat16, torch.float16):
+        q, k, g, v = make_gla_inputs(1, 2, 5, 8, 4, seed=23, dtype=dtype)
+        assert q.dtype == dtype
+        assert torch.equal(q, q32.to(dtype))
+        assert torch.equal(v, v32.to(dtype))
