@@ -1,14 +1,14 @@
 <p align="center">
-  <img src="assets/locus-wordmark.svg" width="640" alt="Locus">
+  <img src="assets/locus-ai-wordmark.svg" width="640" alt="Locus-AI · AI">
 </p>
 
 <p align="center"><strong>Controlled memory and inference diagnostics for sequence models and pretrained transformers.</strong></p>
 
 <p align="center">
-  <a href="https://github.com/CaminoLSY/Locus/actions/workflows/ci.yml"><img src="https://github.com/CaminoLSY/Locus/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
+  <a href="https://github.com/CaminoLSY/Locus-AI/actions/workflows/ci.yml"><img src="https://github.com/CaminoLSY/Locus-AI/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-2A7B6F?style=flat-square" alt="MIT License"></a>
   <img src="https://img.shields.io/badge/Python-3.10%2B-1B365D?style=flat-square" alt="Python 3.10+">
-  <a href="https://github.com/CaminoLSY/Locus/releases"><img src="https://img.shields.io/github/v/release/CaminoLSY/Locus?style=flat-square" alt="Release"></a>
+  <a href="https://github.com/CaminoLSY/Locus-AI/releases"><img src="https://img.shields.io/github/v/release/CaminoLSY/Locus-AI?style=flat-square" alt="Release"></a>
 </p>
 
 <p align="center">
@@ -17,9 +17,9 @@
 
 ## Overview
 
-![Locus study map](assets/locus-overview.svg)
+![Locus-AI study map](assets/locus-ai-overview.svg)
 
-Locus contains two self-contained studies: controlled synthetic probes for fixed-state sequence models, and layer-wise inference diagnostics on a frozen pretrained transformer. Each study ships its own code, configs, tests, raw result CSVs, figures, and a runtime manifest.
+Locus-AI contains two self-contained studies: controlled synthetic probes for fixed-state sequence models, and layer-wise inference diagnostics on a frozen pretrained transformer. Each study ships its own code, configs, tests, raw result CSVs, figures, and a runtime manifest.
 
 ## Studies
 
