@@ -1,0 +1,39 @@
+study: continual_memory_retention
+seed: 0
+device: cpu
+seeds: [0]
+d: 16
+n_layers: 2
+models: [linear_additive, gla_decay, delta_rule, gated_delta]
+clip_grad_norm: 1.0
+save_figures: true
+
+panel_a:
+  enabled: true
+  C: 2
+  M: 2
+  n_q: 3
+  K_shared: 2
+  K_priv: 2
+  V_val: 4
+  basis_seed: 12345
+  train_overlaps: [0.0, 0.5, 1.0]
+  overlaps_eval: [0.0, 0.5, 1.0]
+  age_overlaps: [0.0, 0.5]
+  steps: 4
+  batch_size: 8
+  lr: 0.003
+  eval_batches: 2
+
+panel_b:
+  enabled: true
+  C_w: 2
+  K_task: 2
+  M_b: 2
+  n_qb: 2
+  V_val: 4
+  basis_seed: 12345
+  steps_per_task: 4
+  batch_size: 8
+  lr: 0.003
+  n_eval_seq: 16

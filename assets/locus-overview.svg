@@ -1,7 +1,7 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="622" viewBox="0 0 1100 622" role="img" aria-label="Locus · CS/AI study map">
-  <rect width="1100" height="622" fill="#FFFFFF"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="803" viewBox="0 0 1100 803" role="img" aria-label="Locus · CS/AI study map">
+  <rect width="1100" height="803" fill="#FFFFFF"/>
   <text x="36" y="40" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="700" letter-spacing="2.2" fill="#64748B">STUDY MAP</text>
-  <text x="1064" y="40" text-anchor="end" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" fill="#64748B">CS/AI · 3 studies</text>
+  <text x="1064" y="40" text-anchor="end" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" fill="#64748B">CS/AI · 4 studies</text>
 
   <!-- 01 · Memory mechanisms -->
   <rect x="36" y="62" width="1028" height="164" rx="14" fill="#FAFBFD" stroke="#E2E8F0" stroke-width="1.5"/>
@@ -47,4 +47,19 @@
   <text x="550" y="507" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" fill="#0F172A">Parity with PyTorch reference within atol = rtol = 1e-4</text>
   <circle cx="536" cy="538" r="3.2" fill="#D49A2A"/>
   <text x="550" y="543" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" fill="#0F172A">Compared vs. eager PyTorch, torch.compile, CUDA Graph replay</text>
+
+  <!-- 04 · Continual memory -->
+  <rect x="36" y="605" width="1028" height="164" rx="14" fill="#FAFBFD" stroke="#E2E8F0" stroke-width="1.5"/>
+  <rect x="36" y="605" width="1028" height="6" rx="3" fill="#C85A32"/>
+  <text x="62" y="641" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="700" letter-spacing="1.6" fill="#B54B27">04 · CONTINUAL MEMORY</text>
+  <text x="62" y="673" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="23" font-weight="700" letter-spacing="-0.4" fill="#0F172A">Continual memory retention</text>
+  <text x="62" y="697" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" fill="#64748B">In-context retention + 6 sequential tasks · 3 seeds</text>
+  <text x="62" y="739" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="11" fill="#64748B">memory_mechanisms/continual_memory_retention</text>
+  <line x1="506" y1="629" x2="506" y2="745" stroke="#E2E8F0" stroke-width="1.2"/>
+  <circle cx="536" cy="647" r="3.2" fill="#C85A32"/>
+  <text x="550" y="652" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" fill="#0F172A">Delta rule &amp; gated delta: 1.000 latest-value accuracy</text>
+  <circle cx="536" cy="683" r="3.2" fill="#C85A32"/>
+  <text x="550" y="688" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" fill="#0F172A">GLA decay at overlap 0: 0.873 → 0.615 from age 0 to 5</text>
+  <circle cx="536" cy="719" r="3.2" fill="#C85A32"/>
+  <text x="550" y="724" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" fill="#0F172A">Sequential tasks: L = 1.000; ACC 0.463–0.678, F 0.386–0.645</text>
 </svg>

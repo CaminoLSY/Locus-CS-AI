@@ -1,0 +1,127 @@
+{
+  "study": "continual_memory_retention",
+  "config_name": "full.yaml",
+  "command": "python -m continual_memory_retention.cli --config configs/full.yaml --output results",
+  "date_utc": "2026-12-29T12:06:07Z",
+  "git_commit": "80be127",
+  "python": "3.14.6",
+  "platform": "Windows-11-10.0.26300-SP0",
+  "torch": "2.13.0+cu126",
+  "cuda": "12.6",
+  "device_requested": "cuda",
+  "device_actual": "cuda",
+  "device_name": "NVIDIA GeForce RTX 4070 SUPER",
+  "seeds": [
+    0,
+    1,
+    2
+  ],
+  "models": [
+    "linear_additive",
+    "gla_decay",
+    "delta_rule",
+    "gated_delta"
+  ],
+  "d": 64,
+  "n_layers": 2,
+  "parameter_counts": {
+    "panel_a": {
+      "linear_additive": 26260,
+      "gla_decay": 26260,
+      "delta_rule": 26260,
+      "gated_delta": 26260
+    },
+    "panel_b": {
+      "linear_additive": 25740,
+      "gla_decay": 25740,
+      "delta_rule": 25740,
+      "gated_delta": 25740
+    }
+  },
+  "runtimes_seconds_indicative": {
+    "panel_a": 217.859,
+    "panel_b": 103.417,
+    "total": 321.284
+  },
+  "timing_note": "Indicative wall-clock seconds recorded during this accuracy run; not a timing benchmark.",
+  "config": {
+    "study": "continual_memory_retention",
+    "seed": 0,
+    "device": "cuda",
+    "seeds": [
+      0,
+      1,
+      2
+    ],
+    "d": 64,
+    "n_layers": 2,
+    "models": [
+      "linear_additive",
+      "gla_decay",
+      "delta_rule",
+      "gated_delta"
+    ],
+    "clip_grad_norm": 1.0,
+    "save_figures": true,
+    "panel_a": {
+      "enabled": true,
+      "C": 6,
+      "M": 6,
+      "n_q": 12,
+      "K_shared": 8,
+      "K_priv": 6,
+      "V_val": 16,
+      "basis_seed": 12345,
+      "train_overlaps": [
+        0.0,
+        0.5,
+        1.0
+      ],
+      "overlaps_eval": [
+        0.0,
+        0.25,
+        0.5,
+        0.75,
+        1.0
+      ],
+      "age_overlaps": [
+        0.0,
+        0.5
+      ],
+      "steps": 150,
+      "batch_size": 64,
+      "lr": 0.003,
+      "eval_batches": 12
+    },
+    "panel_b": {
+      "enabled": true,
+      "C_w": 6,
+      "K_task": 6,
+      "M_b": 4,
+      "n_qb": 8,
+      "V_val": 8,
+      "basis_seed": 12345,
+      "steps_per_task": 80,
+      "batch_size": 64,
+      "lr": 0.003,
+      "n_eval_seq": 200
+    }
+  },
+  "code_pin": {
+    "memory_mechanisms/continual_memory_retention/configs/full.yaml": "01586f33d0fb7a8ed9cd42b2f0c9bf9152100dd5375f97678c175e9a850b05f2",
+    "memory_mechanisms/continual_memory_retention/configs/smoke.yaml": "49ff6ae09f6c6b226f3492847e8b318e44a4eff5aaebb5c3f167e5182c1462d7",
+    "memory_mechanisms/continual_memory_retention/pyproject.toml": "68947cb3050b47698bfe0895599b32f19207e4fd14d4b69aa73e985eae396c3e",
+    "memory_mechanisms/continual_memory_retention/src/continual_memory_retention/__init__.py": "1701b6fe491c4804fb6f5842e57079bf1518eb465cc74a40b1bd5952a1ecb4a9",
+    "memory_mechanisms/continual_memory_retention/src/continual_memory_retention/cli.py": "60daca979011f1f517f37fc3675f4aefc609a19ff08b2c732e3646c0393f1af0",
+    "memory_mechanisms/continual_memory_retention/src/continual_memory_retention/metrics.py": "5378fd0fed6aa8581fff1e70698eb2218bc8b6efeafeb1e39af1a6dcb7740cd6",
+    "memory_mechanisms/continual_memory_retention/src/continual_memory_retention/models.py": "99ad289ec52cd110ee11c2b890acfd75954ec950bbf0c60f0ff15e07bd55f19a",
+    "memory_mechanisms/continual_memory_retention/src/continual_memory_retention/tasks.py": "6014fa6c17fa508e887ff9214d5d65417365e0da449bc74099acd7d9e846b67f",
+    "memory_mechanisms/continual_memory_retention/src/continual_memory_retention/train.py": "ca1f9356d9b0dbeae7e0a66352b43bb441e2fd03b3a45ec830f8aaec2e2d120b",
+    "memory_mechanisms/continual_memory_retention/tests/conftest.py": "e47af6378d55ccf0175f1d3462a87565074a7a7c00db6c31c96a8ebf479a5a92",
+    "memory_mechanisms/continual_memory_retention/tests/test_cli.py": "b1155f398bd2d1a8fc348f4bd36e4ef300e80b62613932752b1c11d35a3cd495",
+    "memory_mechanisms/continual_memory_retention/tests/test_metrics.py": "3fb251b648af09bef17f0516796357cd6662e55faee9d3ac36f064dda39e4c76",
+    "memory_mechanisms/continual_memory_retention/tests/test_models.py": "b6f771e808c32baaa3a0241db16c4495cf99085a5906c08b818cba6c455c5142",
+    "memory_mechanisms/continual_memory_retention/tests/test_tasks.py": "7e57a49c7754b18e2fe778631fc5b5965bd53e67996c9e7cf5ddab1ed113f583",
+    "memory_mechanisms/continual_memory_retention/tests/test_train.py": "77cd97982035095ec429496023ccadf653bea75f54363232b730e8c048a748bf"
+  }
+}

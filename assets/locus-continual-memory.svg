@@ -1,0 +1,122 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="660" viewBox="0 0 1100 660" role="img" aria-label="Continual memory retention study overview">
+  <rect width="1100" height="660" fill="#FFFFFF"/>
+
+  <!-- Header -->
+  <text x="36" y="38" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="700" letter-spacing="2.0" fill="#64748B">CONTINUAL MEMORY · TWO VIEWS</text>
+  <text x="36" y="72" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="24" font-weight="700" letter-spacing="-0.4" fill="#0F172A">State retention and sequential learning across four update rules</text>
+  <text x="36" y="97" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" fill="#64748B">Shared 2-layer wrapper (d = 64, no MLP) · 3 seeds · 26,260 (Panel A) / 25,740 (Panel B) parameters per model</text>
+
+  <!-- Panel A -->
+  <rect x="36" y="122" width="506" height="402" rx="14" fill="#FAFBFD" stroke="#E2E8F0" stroke-width="1.5"/>
+  <rect x="36" y="122" width="506" height="6" rx="3" fill="#1B365D"/>
+  <text x="60" y="154" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.0" font-weight="700" letter-spacing="1.3" fill="#1B365D">PANEL A · IN-CONTEXT STATE RETENTION</text>
+  <text x="60" y="180" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="17.0" font-weight="700" fill="#0F172A">Matrix state S_t and query readout o_t = S_t q_t</text>
+  <text x="60" y="199" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.8" fill="#64748B">Rows = value, columns = key · unit keys · 55,296 held-out queries per overlap and seed</text>
+
+  <!-- Row 1: linear additive -->
+  <rect x="56" y="210" width="466" height="62" rx="9" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1.2"/>
+  <rect x="56" y="210" width="4" height="62" rx="2" fill="#D49A2A"/>
+  <text x="72" y="231" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.2" font-weight="700" fill="#A46F10">Linear additive</text>
+  <text x="504" y="231" text-anchor="end" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.6" fill="#0F172A">overlap 1.0: 0.760 · age-5: 0.992 · stale: 0.243</text>
+  <text x="72" y="253" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="10.8" fill="#334155">S_t = S_{t-1} + β_t v_t k_t^T</text>
+
+  <!-- Row 2: GLA decay -->
+  <rect x="56" y="280" width="466" height="62" rx="9" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1.2"/>
+  <rect x="56" y="280" width="4" height="62" rx="2" fill="#C85A32"/>
+  <text x="72" y="301" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.2" font-weight="700" fill="#C85A32">GLA (scalar decay)</text>
+  <text x="504" y="301" text-anchor="end" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.6" fill="#0F172A">overlap 1.0: 0.974 · age-5: 0.615 · stale: 0.034</text>
+  <text x="72" y="323" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="10.8" fill="#334155">S_t = g_t S_{t-1} + v_t k_t^T</text>
+
+  <!-- Row 3: delta rule -->
+  <rect x="56" y="350" width="466" height="62" rx="9" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1.2"/>
+  <rect x="56" y="350" width="4" height="62" rx="2" fill="#1B365D"/>
+  <text x="72" y="371" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.2" font-weight="700" fill="#1B365D">Delta rule</text>
+  <text x="504" y="371" text-anchor="end" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.6" fill="#0F172A">overlap 1.0: 1.000 · age-5: 1.000 · stale: 0.000</text>
+  <text x="72" y="393" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="10.8" fill="#334155">S_t = S_{t-1} + β_t (v_t − S_{t-1} k_t) k_t^T</text>
+
+  <!-- Row 4: gated delta -->
+  <rect x="56" y="420" width="466" height="62" rx="9" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1.2"/>
+  <rect x="56" y="420" width="4" height="62" rx="2" fill="#2A7B6F"/>
+  <text x="72" y="441" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.2" font-weight="700" fill="#2A7B6F">Gated delta</text>
+  <text x="504" y="441" text-anchor="end" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.6" fill="#0F172A">overlap 1.0: 1.000 · age-5: 1.000 · stale: 0.000</text>
+  <text x="72" y="463" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="10.8" fill="#334155">S_t = g_t S_{t-1}(I − β_t k_t k_t^T) + β_t v_t k_t^T</text>
+
+  <text x="60" y="500" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.6" fill="#334155">Decay trades retention for recency: GLA age-5 0.615 at overlap 0.0 vs 0.974 at overlap 1.0.</text>
+  <text x="60" y="516" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.6" fill="#64748B">Chance 1/16 = 0.0625 · delta corrections erase old values while additive writes accumulate.</text>
+
+  <!-- Panel B -->
+  <rect x="558" y="122" width="506" height="402" rx="14" fill="#FAFBFD" stroke="#E2E8F0" stroke-width="1.5"/>
+  <rect x="558" y="122" width="506" height="6" rx="3" fill="#C85A32"/>
+  <text x="582" y="154" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.0" font-weight="700" letter-spacing="1.3" fill="#B54B27">PANEL B · WEIGHT-LEVEL SEQUENTIAL LEARNING</text>
+  <text x="582" y="180" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="17.0" font-weight="700" fill="#0F172A">Six disjoint-key tasks, learned in sequence</text>
+
+  <!-- Task chips -->
+  <rect x="582" y="198" width="60" height="32" rx="7" fill="#FFFFFF" stroke="#C85A32" stroke-width="1.3"/>
+  <text x="612" y="219" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.0" font-weight="700" fill="#C85A32">T0</text>
+  <path d="M 648 214 L 660 214 M 656 210 L 660 214 L 656 218" fill="none" stroke="#64748B" stroke-width="1.4"/>
+  <rect x="666" y="198" width="60" height="32" rx="7" fill="#FFFFFF" stroke="#C85A32" stroke-width="1.3"/>
+  <text x="696" y="219" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.0" font-weight="700" fill="#C85A32">T1</text>
+  <path d="M 732 214 L 744 214 M 740 210 L 744 214 L 740 218" fill="none" stroke="#64748B" stroke-width="1.4"/>
+  <rect x="750" y="198" width="60" height="32" rx="7" fill="#FFFFFF" stroke="#C85A32" stroke-width="1.3"/>
+  <text x="780" y="219" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.0" font-weight="700" fill="#C85A32">T2</text>
+  <path d="M 816 214 L 828 214 M 824 210 L 828 214 L 824 218" fill="none" stroke="#64748B" stroke-width="1.4"/>
+  <rect x="834" y="198" width="60" height="32" rx="7" fill="#FFFFFF" stroke="#C85A32" stroke-width="1.3"/>
+  <text x="864" y="219" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.0" font-weight="700" fill="#C85A32">T3</text>
+  <path d="M 900 214 L 912 214 M 908 210 L 912 214 L 908 218" fill="none" stroke="#64748B" stroke-width="1.4"/>
+  <rect x="918" y="198" width="60" height="32" rx="7" fill="#FFFFFF" stroke="#C85A32" stroke-width="1.3"/>
+  <text x="948" y="219" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.0" font-weight="700" fill="#C85A32">T4</text>
+  <path d="M 984 214 L 996 214 M 992 210 L 996 214 L 992 218" fill="none" stroke="#64748B" stroke-width="1.4"/>
+  <rect x="1002" y="198" width="44" height="32" rx="7" fill="#C85A32"/>
+  <text x="1024" y="219" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.0" font-weight="700" fill="#FFFFFF">T5</text>
+  <text x="582" y="250" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.6" fill="#64748B">No task ID · no replay · fresh Adam per task · 80 steps/task · 200 held-out sequences/task</text>
+  <line x1="582" y1="264" x2="1040" y2="264" stroke="#E2E8F0" stroke-width="1.2"/>
+
+  <!-- Metrics table -->
+  <text x="582" y="286" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.8" font-weight="700" letter-spacing="0.8" fill="#64748B">MODEL</text>
+  <text x="742" y="286" text-anchor="end" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.8" font-weight="700" letter-spacing="0.8" fill="#64748B">L</text>
+  <text x="858" y="286" text-anchor="end" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.8" font-weight="700" letter-spacing="0.8" fill="#64748B">ACC</text>
+  <text x="1040" y="286" text-anchor="end" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.8" font-weight="700" letter-spacing="0.8" fill="#64748B">F</text>
+
+  <line x1="582" y1="295" x2="1040" y2="295" stroke="#E2E8F0" stroke-width="1.0"/>
+  <circle cx="588" cy="315" r="3.0" fill="#D49A2A"/>
+  <text x="600" y="319" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" fill="#0F172A">Linear additive</text>
+  <text x="742" y="319" text-anchor="end" font-family="'SFMono-Regular', Consolas, monospace" font-size="11.4" fill="#0F172A">1.000</text>
+  <text x="858" y="319" text-anchor="end" font-family="'SFMono-Regular', Consolas, monospace" font-size="11.4" fill="#0F172A">0.512 ± 0.124</text>
+  <text x="1040" y="319" text-anchor="end" font-family="'SFMono-Regular', Consolas, monospace" font-size="11.4" fill="#0F172A">0.586 ± 0.149</text>
+  <line x1="582" y1="331" x2="1040" y2="331" stroke="#EEF2F7" stroke-width="1.0"/>
+
+  <circle cx="588" cy="351" r="3.0" fill="#C85A32"/>
+  <text x="600" y="355" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" fill="#0F172A">GLA (decay)</text>
+  <text x="742" y="355" text-anchor="end" font-family="'SFMono-Regular', Consolas, monospace" font-size="11.4" fill="#0F172A">1.000</text>
+  <text x="858" y="355" text-anchor="end" font-family="'SFMono-Regular', Consolas, monospace" font-size="11.4" fill="#0F172A">0.463 ± 0.035</text>
+  <text x="1040" y="355" text-anchor="end" font-family="'SFMono-Regular', Consolas, monospace" font-size="11.4" fill="#0F172A">0.645 ± 0.042</text>
+  <line x1="582" y1="367" x2="1040" y2="367" stroke="#EEF2F7" stroke-width="1.0"/>
+
+  <circle cx="588" cy="387" r="3.0" fill="#1B365D"/>
+  <text x="600" y="391" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" fill="#0F172A">Delta rule</text>
+  <text x="742" y="391" text-anchor="end" font-family="'SFMono-Regular', Consolas, monospace" font-size="11.4" fill="#0F172A">1.000</text>
+  <text x="858" y="391" text-anchor="end" font-family="'SFMono-Regular', Consolas, monospace" font-size="11.4" fill="#0F172A">0.490 ± 0.117</text>
+  <text x="1040" y="391" text-anchor="end" font-family="'SFMono-Regular', Consolas, monospace" font-size="11.4" fill="#0F172A">0.612 ± 0.140</text>
+  <line x1="582" y1="403" x2="1040" y2="403" stroke="#EEF2F7" stroke-width="1.0"/>
+
+  <rect x="574" y="409" width="472" height="30" rx="6" fill="#EAF4F2"/>
+  <circle cx="588" cy="427" r="3.0" fill="#2A7B6F"/>
+  <text x="600" y="431" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="700" fill="#0F172A">Gated delta</text>
+  <text x="742" y="431" text-anchor="end" font-family="'SFMono-Regular', Consolas, monospace" font-size="11.4" font-weight="700" fill="#0F172A">1.000</text>
+  <text x="858" y="431" text-anchor="end" font-family="'SFMono-Regular', Consolas, monospace" font-size="11.4" font-weight="700" fill="#0F172A">0.678 ± 0.096</text>
+  <text x="1040" y="431" text-anchor="end" font-family="'SFMono-Regular', Consolas, monospace" font-size="11.4" font-weight="700" fill="#0F172A">0.386 ± 0.115</text>
+
+  <!-- Takeaway box -->
+  <rect x="574" y="448" width="472" height="64" rx="8" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1.1"/>
+  <text x="584" y="465" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.6" fill="#334155">L = 1.000 everywhere: each task is fitted perfectly when learned, then</text>
+  <text x="584" y="480" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.6" fill="#334155">sequential fine-tuning overwrites earlier weights (ACC 0.463–0.678, F 0.386–0.645).</text>
+  <text x="584" y="495" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.6" fill="#64748B">F = 0 alone also describes a model that never learned (L = ACC = 0): read L and ACC too.</text>
+  <text x="582" y="516" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.2" fill="#64748B">Mean ± SD over 3 seeds · L = learning accuracy · ACC = final average accuracy · F = forgetting</text>
+
+  <!-- Bottom proposition strip -->
+  <rect x="36" y="540" width="1028" height="98" rx="14" fill="#FAFBFD" stroke="#E2E8F0" stroke-width="1.5"/>
+  <text x="60" y="566" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.0" font-weight="700" letter-spacing="1.3" fill="#1B365D">EXACT NON-INTERFERENCE · UNIT ORTHOGONAL KEYS</text>
+  <text x="60" y="590" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.0" fill="#0F172A">If k_new ⊥ k_old and ‖k‖ = 1: delta rule (β = 1) and linear additive leave S k_old unchanged; scalar decay multiplies it by g.</text>
+  <text x="60" y="612" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.0" fill="#64748B">One-step write: (S + β (v − S k) k^T) k = (1 − β) S k + β v, so β = 1 retrieves v exactly on a zero state.</text>
+  <text x="60" y="629" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.4" fill="#64748B">Verified in float64 unit tests (&lt; 1e-12); wrapper scan is algebraically identical to the sequential recurrence (gated delta: g = 1 → delta, β = 0 → decay).</text>
+</svg>
