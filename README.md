@@ -23,7 +23,8 @@
 |---|---|---|
 | [controlled_memory_probes](memory_mechanisms/controlled_memory_probes/) | Key-value overwrite (`K=8`, `d=32`, 3 seeds) | Gated linear attention: stale reads `0.442 → 0.047`, recall `0.817 → 0.974` |
 | [logit_lens_and_attention_diagnostics](inference_interventions/logit_lens_and_attention_diagnostics/) | Qwen2.5-0.5B-Instruct (`n=32`, 8 strengths) | Layer-18 steering: `0.531 → 0.906` at `alpha=0.10` (`KL=0.024`), `1.000` at `alpha=0.25` (`KL=0.153`) |
-| [fused_linear_attention_kernel](memory_mechanisms/fused_linear_attention_kernel/) | Fused CUDA GLA kernel (`H=8`, `B∈{1,4,16}`, `T∈{128,512,2048}`, `DK=DV=64`) | Fused CUDA kernel (`fp32`/`bf16`/`fp16`); 0 sanitizer errors; 0 register spills (`sm_89`); benchmark results in study README |
+| [fused_linear_attention_kernel](memory_mechanisms/fused_linear_attention_kernel/) | Fused CUDA GLA kernel (`H=8`, `B∈{1,4,16}`, `T∈{128,512,2048}`, `DK=DV=64`) | Fused CUDA vs. CUDA Graph: `float32` `5.58–13.91×` device-resident (`1.68–4.57×` H2D/D2H); vs. `torch.compile` `163.26–390.96×` |
+| [continual_memory_retention](memory_mechanisms/continual_memory_retention/) | In-context retention + sequential tasks (`C=6`, `d=64`, 2 layers, 3 seeds) | Delta rule & gated delta: `1.000` latest-value accuracy, `0.000` stale reads; sequential tasks: `L=1.000`, `ACC 0.463–0.678`, `F 0.386–0.645` |
 
 ## Results
 
@@ -53,15 +54,30 @@ Single-kernel GLA forward with the state column held in fp32 registers (`DK, DV 
 ![CUDA GLA kernel pipeline](assets/cuda-kernel-pipeline.svg)
 *Kernel pipeline: `B·H` blocks, `DV` threads per block, state column `s[DK]` in fp32 registers, shared-memory broadcast of `q_t, k_t, g_t`, output on the caller's CUDA stream.*
 
-<!-- BENCHMARK_RESULTS -->
+RTX 4070 SUPER (`float32` grid, full `trials_per_engine`): speedup over launch-controlled CUDA Graph **`5.58–13.91×` device-resident** and **`1.68–4.57×` end-to-end (H2D/D2H)**; speedup over Inductor `torch.compile` **`163.26–390.96×` device-resident** (Triton `3.9.0`). bf16 speedup over CUDA Graph is `7.20–19.47×` device-resident (conversion overhead noted in study README). Full tables for `float32` and `bfloat16` under both timing modes: [study README](memory_mechanisms/fused_linear_attention_kernel/README.md).
 
-The full matched benchmark for the current code (`float32` and `bfloat16`, `H = 8`, `B ∈ {1, 4, 16}`, `T ∈ {128, 512, 2048}`, `DK = DV = 64`, 5 warmup and per-engine timed trials, two timing modes) writes `benchmark_summary.csv`, `benchmark_trials.csv`, `benchmark_summary.json`, `manifest.json`, `latency_vs_T.png`, and `speedup_summary.png` under `memory_mechanisms/fused_linear_attention_kernel/results/`. All tables (per-seed, scaling, layer-wise): [RESULTS.md](RESULTS.md).
+![latency_vs_T.png](memory_mechanisms/fused_linear_attention_kernel/results/latency_vs_T.png)
+
+![speedup_summary.png](memory_mechanisms/fused_linear_attention_kernel/results/speedup_summary.png)
+
+
+
+### Continual memory retention and sequential learning
+
+![Retention by binding age](memory_mechanisms/continual_memory_retention/results/panel_a_retention_by_age.png)
+*Accuracy on never-overwritten keys vs. binding age at overlap 0.0 (mean ± SD over 3 seeds; chance 0.0625).*
+
+![Sequential-learning metrics](memory_mechanisms/continual_memory_retention/results/panel_b_continual_learning.png)
+*Weight-level sequential learning on six disjoint-key tasks: learning accuracy `L`, final average accuracy `ACC`, and forgetting `F` (mean ± SD over 3 seeds).*
+
+Delta-rule variants reach `1.000` latest-value accuracy with `0.000` stale reads, while scalar decay alone trades retention at age 5 (`0.615`) for recency at overlap 1.0 (`0.974`); across sequential weight-level tasks every model learns each task (`L = 1.000`) yet forgets earlier ones (`ACC 0.463–0.678`, `F 0.386–0.645`), so `F` is only meaningful alongside `L` and `ACC`. Full protocol, equations, and tables: [memory_mechanisms/continual_memory_retention/README.md](memory_mechanisms/continual_memory_retention/README.md).
 
 ## Data
 
 - [Qwen/Qwen2.5-0.5B-Instruct](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct) (runtime download or local HF cache; weights not included).
 - Synthetic key-value probes (seeded).
 - Synthetic GLA recurrence tensors (seeded; no external dataset).
+- Synthetic continual-memory sequences (seeded; no external dataset).
 
 ## Quick start
 
@@ -85,4 +101,4 @@ MIT License ([LICENSE](LICENSE)).
 
 ## 中文
 
-键值覆写探针（`K=8, d=32`）：门控线性注意力旧值误读 0.442 → 0.047、召回 0.817 → 0.974；Qwen2.5-0.5B-Instruct（n=32）第 18 层 steering：alpha=0.10 时冲突准确率 0.531 → 0.906（KL 0.024），alpha=0.25 达 1.000（KL 0.153）。融合 CUDA 门控线性注意力核（`DK, DV ∈ {64, 128}`，`float32`/`bfloat16`/`float16` 存储、状态列常驻 fp32 寄存器并始终以 fp32 累加，独立动态库经 ctypes 在当前 CUDA 流上启动；默认多架构 fatbin 内嵌 `sm_80`/`sm_89`/`sm_90` cubin 与 `compute_90` PTX，实际在 RTX 4070 SUPER（`sm_89`）上运行与计时）：与 float32 累加的 PyTorch 参考在分类型容差（fp32 `1e-4`、bf16 `1e-2`、fp16 `1e-3`）下对齐，实测最大绝对误差分别为 `6.56e-7`、`1.95e-3`、`9.77e-4`；`compute-sanitizer` 的 memcheck/racecheck/initcheck 均为 0 错误，`ptxas` 报告 `sm_89` 上 12 个核函数变体均 0 字节 spill（`DK=64` 96 寄存器、`DK=128` 165–168 寄存器）；Nsight Compute 因本机无硬件计数器权限（`ERR_NVGPUCTRPERM`）如实记录为不可用。基准对 `float32` 与 `bfloat16` 分别以 `device_resident` / `end_to_end_h2d_d2h` 两种计时对比 `eager_torch`、`torch_compile`、`cuda_graph` 与 `cuda_fused` 四个引擎（`torch_compile` 在装有 Triton 的环境中按每步编译并计时），速度比均在相同存储类型、计时模式与形状内计算，最新完整结果写入 `results/` 并见 [RESULTS.md](RESULTS.md) 与各研究 README。
+键值覆写探针（`K=8, d=32`）：门控线性注意力旧值误读 0.442 → 0.047、召回 0.817 → 0.974；Qwen2.5-0.5B-Instruct（n=32）第 18 层 steering：alpha=0.10 时冲突准确率 0.531 → 0.906（KL 0.024），alpha=0.25 达 1.000（KL 0.153）。融合 CUDA 门控线性注意力核（`DK, DV ∈ {64, 128}`，`float32`/`bfloat16`/`float16` 存储、状态列常驻 fp32 寄存器并始终以 fp32 累加，独立动态库经 ctypes 在当前 CUDA 流上启动；默认多架构 fatbin 内嵌 `sm_80`/`sm_89`/`sm_90` cubin 与 `compute_90` PTX，实际在 RTX 4070 SUPER（`sm_89`）上运行与计时）：与 float32 累加的 PyTorch 参考在分类型容差（fp32 `1e-4`、bf16 `1e-2`、fp16 `1e-3`）下对齐，实测最大绝对误差分别为 `6.56e-7`、`1.95e-3`、`9.77e-4`；`compute-sanitizer` 的 memcheck/racecheck/initcheck 均为 0 错误，`ptxas` 报告 `sm_89` 上 12 个核函数变体均 0 字节 spill（`DK=64` 96 寄存器、`DK=128` 165–168 寄存器）；Nsight Compute 因本机无硬件计数器权限（`ERR_NVGPUCTRPERM`）如实记录为不可用。基准对 `float32` 与 `bfloat16` 分别以 `device_resident` / `end_to_end_h2d_d2h` 两种计时对比 `eager_torch`、`torch_compile`、`cuda_graph` 与 `cuda_fused` 四个引擎（`torch_compile` 在装有 Triton 的环境中按每步编译并计时），速度比均在相同存储类型、计时模式与形状内计算，完整结果见 [RESULTS.md](RESULTS.md) 与各研究 README。持续记忆保持与顺序学习（`d=64`，3 seeds）：`delta_rule` 与 `gated_delta` 最新值准确率 1.000、旧值误读 0.000；顺序权重微调中各机制学习准确率 `L=1.000`，但最终平均准确率 `ACC` 为 0.463–0.678、遗忘 `F` 为 0.386–0.645（`gated_delta` 均值最优）。

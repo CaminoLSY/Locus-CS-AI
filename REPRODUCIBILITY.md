@@ -87,6 +87,23 @@ python -m fused_linear_attention_kernel.benchmark --config configs/full.yaml --o
 - **Outputs**: benchmark run writes `benchmark_summary.csv`, `benchmark_trials.csv`, `benchmark_summary.json`, `manifest.json` (environment including `triton_version`, `gla_cuda_arches`, device `gla_cuda_arch`, config, command, per-engine status with sanitized details, `code_pin` SHA-256 of benchmark/CUDA/reference/config sources with repo-relative POSIX paths), and figures `latency_vs_T.png` (rows = dtype × timing mode) and `speedup_summary.png` (panels = dtype × timing mode). Committed verification reports are `results/ptxas_register_report.json`, `results/sanitizer_report.json`, `results/nvcc_fatbin_report.json`, and `results/ncu_memory_traffic.json`.
 - **Notes**: the CUDA source is compiled on first use by `nvcc -O3 -std=c++17` into a content-addressed directory under the system temp dir (no binaries in the repository). The default build is a multi-architecture fatbin with `sm_80`, `sm_89`, `sm_90` cubins plus `compute_90` PTX; override the architecture list with `LOCUS_GLA_CUDA_ARCHES` (comma-separated, e.g. `"80,89,90"`) or the legacy single-arch `LOCUS_GLA_CUDA_ARCH`. Cache keys include source bytes, full flags/architecture list, OS, and `nvcc --version`. `torch.compile`'s Inductor backend needs Triton for CUDA code generation; without Triton the engine is recorded as unavailable and the remaining engines still run. With Triton (tested `triton-windows 3.9.0`), the per-step loop compiles one specialization per `(dtype, B, H, T)` cell, the Dynamo recompile limit is raised to 64 so every cell is genuinely compiled, and compilation is absorbed before timing. `cuda_graph` captures the eager loop with static input/output buffers (3 warmup runs on a side stream, then `torch.cuda.CUDAGraph` capture) and replays it; it needs no Triton, fails gracefully to `unavailable` if capture is unsupported, and — because it removes per-step launch overhead but keeps per-step global state reads/writes — serves as the launch-controlled baseline for `speedup_vs_cuda_graph`. `analytic_state_hbm_bytes` is an analytic byte count (`2 * B * H * T * DK * DV * element_size` for the per-step global-state baselines, 0 for `cuda_fused`; `element_size` 4 for fp32, 2 for bf16/fp16) and `new_pytorch_allocated_bytes` is a PyTorch allocator statistic, not a physical VRAM measurement. `ncu_check.py` records measured DRAM traffic when Nsight Compute counters are accessible and otherwise writes an honest `status: "unavailable"` report (on the verification host: `ERR_NVGPUCTRPERM`).
 
+## 4. Continual memory retention and sequential learning
+
+```bash
+python -m pip install -e memory_mechanisms/continual_memory_retention
+cd memory_mechanisms/continual_memory_retention
+
+# Fast CPU smoke test (tiny dimensions/steps; a few seconds)
+python -m continual_memory_retention.cli --config configs/smoke.yaml --output results_smoke
+
+# Full accuracy run: CUDA if available (automatic CPU fallback), writes results/ + manifest.json
+python -m continual_memory_retention.cli --config configs/full.yaml --output results
+
+python -m pytest -q
+```
+
+- **Seeds and evaluation**: seeds `[0, 1, 2]`; parameters, outputs and `code_pin` are recorded in `results/manifest.json` and the [study README](memory_mechanisms/continual_memory_retention/README.md).
+
 ## Verification
 
 ```bash

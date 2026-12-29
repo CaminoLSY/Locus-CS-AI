@@ -1,0 +1,122 @@
+{
+  "study": "fused_linear_attention_kernel",
+  "timestamp_utc": "2026-12-29T12:59:55+00:00",
+  "command": "python -m fused_linear_attention_kernel.benchmark --config configs/full.yaml --output results",
+  "config_file": "memory_mechanisms/fused_linear_attention_kernel/configs/full.yaml",
+  "config": {
+    "seed": 0,
+    "device": "cuda",
+    "dtypes": [
+      "float32",
+      "bfloat16"
+    ],
+    "grid": {
+      "B": [
+        1,
+        4,
+        16
+      ],
+      "H": [
+        8
+      ],
+      "T": [
+        128,
+        512,
+        2048
+      ],
+      "DK": [
+        64
+      ],
+      "DV": [
+        64
+      ]
+    },
+    "timing": {
+      "warmup": 5,
+      "trials": 30,
+      "trials_per_engine": {
+        "eager_torch": 15,
+        "torch_compile": 15,
+        "cuda_graph": 30,
+        "cuda_fused": 50
+      }
+    },
+    "methods": [
+      "eager_torch",
+      "torch_compile",
+      "cuda_graph",
+      "cuda_fused"
+    ],
+    "correctness": {
+      "enabled": true,
+      "atol": 0.0001,
+      "rtol": 0.0001,
+      "tolerances": {
+        "float32": {
+          "atol": 0.0001,
+          "rtol": 0.0001
+        },
+        "bfloat16": {
+          "atol": 0.01,
+          "rtol": 0.01
+        },
+        "float16": {
+          "atol": 0.001,
+          "rtol": 0.001
+        }
+      }
+    },
+    "output_dir": "results",
+    "save_figures": true
+  },
+  "code_pin": {
+    "memory_mechanisms/fused_linear_attention_kernel/configs/full.yaml": "c35cd6010542d21aa5fff26ce3287056232c51eac59cf9cfaf195d12ff3c3a61",
+    "memory_mechanisms/fused_linear_attention_kernel/src/fused_linear_attention_kernel/_io.py": "958a00a7ef88dd266ff071e86f6bd87ba6e6c2e729cd5dea8c802059eb3ec4dc",
+    "memory_mechanisms/fused_linear_attention_kernel/src/fused_linear_attention_kernel/benchmark.py": "553b60e2780e4859a6fef630261e987a4889dbdb4e5fa5a1fafec289b1ae2894",
+    "memory_mechanisms/fused_linear_attention_kernel/src/fused_linear_attention_kernel/cuda/gla.cu": "c4792a84b5d9dbc3c0b9dd6b8ce3d5d99ab6d0b5576da3e0d21ca5a03d58bd88",
+    "memory_mechanisms/fused_linear_attention_kernel/src/fused_linear_attention_kernel/kernel.py": "f1c928e1a6a7374a0167ebaee0c92b2b7d743e5479203e4c9efa41de122192b2",
+    "memory_mechanisms/fused_linear_attention_kernel/src/fused_linear_attention_kernel/reference.py": "532737ca3dcce09f0c5820fe64fc1ddbaeff1103236f13c9bcd7df84b69ee8a4"
+  },
+  "environment": {
+    "gpu_name": "NVIDIA GeForce RTX 4070 SUPER",
+    "compute_capability": [
+      8,
+      9
+    ],
+    "gpu_count": 1,
+    "driver_version": "617.42",
+    "cuda_runtime": "12.6",
+    "torch_version": "2.13.0+cu126",
+    "cudnn_version": 91002,
+    "nvcc_version": "13.3.73",
+    "nvcc_release": "13.3",
+    "nvcc_build": "13.3.73",
+    "gla_cuda_arches": [
+      "sm_80",
+      "sm_89",
+      "sm_90"
+    ],
+    "gla_cuda_arch": "sm_89",
+    "triton_version": "3.9.0",
+    "python_version": "3.14.6",
+    "os": "Windows-11-10.0.26300-SP0",
+    "cpu": "AMD Ryzen 9 5950X 16-Core Processor",
+    "git_commit": "48b2e1be7b1f832c86d0724d94e4f133c861af487488cf03aaa23d58688104c2",
+    "git_dirty": true
+  },
+  "engines": {
+    "torch_compile": {
+      "backend": "inductor",
+      "granularity": "per_step",
+      "status": "ok",
+      "detail": "compiled probe ok (max_abs_err=2.980e-08)"
+    },
+    "cuda_graph": {
+      "backend": "torch.cuda.CUDAGraph",
+      "granularity": "whole_call_replay",
+      "warmup_runs": 3,
+      "status": "ok",
+      "detail": ""
+    }
+  }
+}

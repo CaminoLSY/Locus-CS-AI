@@ -94,7 +94,69 @@ Figures: `latency_vs_T.png` has one row per `(dtype, timing mode)` and one colum
 
 ## Results
 
-<!-- BENCHMARK_RESULTS -->
+Hardware: NVIDIA GeForce RTX 4070 SUPER (`sm_89`), torch `2.13.0+cu126`, `nvcc` 13.3.73, Triton `3.9.0` (`venv` with `triton-windows`). Timed trials per cell follow `configs/full.yaml` `trials_per_engine` (30 for CUDA Graph, 50 for fused CUDA, 15 for eager/compile — exact per-cell counts in `results/benchmark_summary.csv`). All `cuda_fused` and `cuda_graph` cells pass `allclose` (`cuda_fused` worst abs error `3.91e-03` across cells). Speedup ratios are computed within identical dtype, timing mode and shape. `torch.compile` uses per-step Inductor compilation while the loop over `T` remains in Python (granularity `per_step`), so it still launches `T` kernels per call; comparing `cuda_fused` against it measures end-call latency of the fused kernel versus the per-step Inductor loop, not a chunked parallel-prefill kernel. Per-dtype worst absolute error across all benchmark cells: `bfloat16` `3.91e-03`, `float32` `5.96e-07` (all within dtype tolerances).
+
+#### `bfloat16` — `device_resident`
+
+| B | T | Eager ms | torch.compile ms | CUDA Graph ms | Fused CUDA ms [IQR] | vs. Graph | vs. compile |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 128 | 22.824 | 25.577 | 1.232 | 0.171 [0.003] | 7.20× | 149.60× |
+| 1 | 512 | 94.094 | 113.445 | 6.160 | 0.316 [0.003] | 19.47× | 358.53× |
+| 1 | 2048 | 357.235 | 423.461 | 13.215 | 1.097 [0.028] | 12.04× | 385.94× |
+| 4 | 128 | 21.777 | 25.237 | 1.482 | 0.171 [0.002] | 8.67× | 147.58× |
+| 4 | 512 | 119.344 | 102.002 | 3.896 | 0.316 [0.002] | 12.31× | 322.37× |
+| 4 | 2048 | 352.897 | 411.315 | 15.726 | 1.091 [0.010] | 14.42× | 377.18× |
+| 16 | 128 | 21.925 | 29.122 | 2.436 | 0.154 [0.004] | 15.86× | 189.59× |
+| 16 | 512 | 87.676 | 101.040 | 6.712 | 0.349 [0.007] | 19.22× | 289.36× |
+| 16 | 2048 | 381.492 | 409.894 | 22.659 | 1.869 [0.007] | 12.12× | 219.34× |
+
+#### `bfloat16` — `end_to_end_h2d_d2h`
+
+| B | T | Eager ms | torch.compile ms | CUDA Graph ms | Fused CUDA ms [IQR] | vs. Graph | vs. compile |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 128 | 22.172 | 25.798 | 1.471 | 0.415 [0.022] | 3.54× | 62.09× |
+| 1 | 512 | 87.640 | 100.129 | 3.866 | 0.839 [0.020] | 4.61× | 119.33× |
+| 1 | 2048 | 416.994 | 474.581 | 15.200 | 2.415 [0.383] | 6.29× | 196.48× |
+| 4 | 128 | 22.196 | 26.297 | 1.959 | 0.679 [0.011] | 2.88× | 38.72× |
+| 4 | 512 | 101.718 | 107.527 | 5.344 | 1.567 [0.043] | 3.41× | 68.60× |
+| 4 | 2048 | 371.138 | 439.160 | 20.003 | 5.284 [0.435] | 3.79× | 83.11× |
+| 16 | 128 | 23.611 | 28.932 | 3.053 | 1.515 [0.121] | 2.01× | 19.10× |
+| 16 | 512 | 99.659 | 106.816 | 11.446 | 5.429 [0.481] | 2.11× | 19.67× |
+| 16 | 2048 | 474.040 | 464.433 | 38.298 | 21.282 [5.639] | 1.80× | 21.82× |
+
+#### `float32` — `device_resident`
+
+| B | T | Eager ms | torch.compile ms | CUDA Graph ms | Fused CUDA ms [IQR] | vs. Graph | vs. compile |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 128 | 21.626 | 25.245 | 0.751 | 0.135 [0.045] | 5.58× | 187.48× |
+| 1 | 512 | 86.459 | 104.677 | 3.071 | 0.322 [0.022] | 9.52× | 324.60× |
+| 1 | 2048 | 350.380 | 430.171 | 12.888 | 1.100 [0.016] | 11.71× | 390.96× |
+| 4 | 128 | 21.530 | 25.244 | 1.126 | 0.155 [0.003] | 7.28× | 163.26× |
+| 4 | 512 | 98.084 | 100.431 | 4.210 | 0.318 [0.003] | 13.22× | 315.36× |
+| 4 | 2048 | 393.837 | 424.348 | 14.821 | 1.757 [0.027] | 8.43× | 241.49× |
+| 16 | 128 | 24.061 | 25.336 | 2.041 | 0.149 [0.003] | 13.65× | 169.50× |
+| 16 | 512 | 106.153 | 111.053 | 7.294 | 0.524 [0.005] | 13.91× | 211.82× |
+| 16 | 2048 | 373.603 | 409.217 | 26.606 | 1.928 [0.038] | 13.80× | 212.24× |
+
+#### `float32` — `end_to_end_h2d_d2h`
+
+| B | T | Eager ms | torch.compile ms | CUDA Graph ms | Fused CUDA ms [IQR] | vs. Graph | vs. compile |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 128 | 22.012 | 38.488 | 1.034 | 0.486 [0.028] | 2.13× | 79.25× |
+| 1 | 512 | 118.392 | 101.570 | 3.984 | 1.293 [0.210] | 3.08× | 78.56× |
+| 1 | 2048 | 376.632 | 427.081 | 15.367 | 3.365 [0.735] | 4.57× | 126.92× |
+| 4 | 128 | 22.757 | 26.220 | 1.915 | 0.993 [0.019] | 1.93× | 26.40× |
+| 4 | 512 | 101.994 | 114.582 | 6.637 | 2.579 [0.351] | 2.57× | 44.43× |
+| 4 | 2048 | 391.612 | 436.841 | 22.467 | 11.200 [2.280] | 2.01× | 39.00× |
+| 16 | 128 | 26.332 | 33.075 | 4.165 | 2.304 [0.306] | 1.81× | 14.36× |
+| 16 | 512 | 95.681 | 110.346 | 14.643 | 8.693 [0.886] | 1.68× | 12.69× |
+| 16 | 2048 | 385.637 | 480.907 | 63.548 | 34.326 [6.531] | 1.85× | 14.01× |
+
+![latency_vs_T.png](results/latency_vs_T.png)
+
+![speedup_summary.png](results/speedup_summary.png)
+
+Raw files: `results/benchmark_summary.csv`, `results/benchmark_summary.json`, `results/benchmark_trials.csv` (all raw trials), and `results/manifest.json` (with `code_pin` and Triton status).
 
 The fp32-only benchmark files committed before the mixed-precision and multi-architecture changes were removed because the `code_pin` of `benchmark.py`, `kernel.py`, and `gla.cu` no longer matched. The full matched run for the current code regenerates `results/benchmark_summary.csv`, `results/benchmark_summary.json`, `results/benchmark_trials.csv`, `results/manifest.json`, `results/latency_vs_T.png`, and `results/speedup_summary.png` with the protocol above (RTX 4070 SUPER, `sm_89`, `float32` and `bfloat16`; the full command is in [Reproduce](#reproduce)). The committed verification reports listed under "Verification reports" are separate from the benchmark outputs and remain valid against the current `gla.cu` and `kernel.py` pins.
 
