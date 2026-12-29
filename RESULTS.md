@@ -1,6 +1,6 @@
 # Results
 
-Full numerical tables for the two studies in Locus-AI. Every value is read from the committed `results/` files; commands and environments are in [REPRODUCIBILITY.md](REPRODUCIBILITY.md), and the headline figures are in the study READMEs.
+Full numerical tables for the two studies in Locus. Every value is read from the committed `results/` files; commands and environments are in [REPRODUCIBILITY.md](REPRODUCIBILITY.md), and the headline figures are in the study READMEs.
 
 ## 1. Controlled memory probes
 
