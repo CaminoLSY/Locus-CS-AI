@@ -5,10 +5,10 @@
 <p align="center"><strong>Controlled memory and inference diagnostics for sequence models and pretrained transformers.</strong></p>
 
 <p align="center">
-  <a href="https://github.com/CaminoLSY/Locus/actions/workflows/ci.yml"><img src="https://github.com/CaminoLSY/Locus/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
+  <a href="https://github.com/CaminoLSY/Locus-CS-AI/actions/workflows/ci.yml"><img src="https://github.com/CaminoLSY/Locus-CS-AI/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-2A7B6F?style=flat-square" alt="MIT License"></a>
   <img src="https://img.shields.io/badge/Python-3.10%2B-1B365D?style=flat-square" alt="Python 3.10+">
-  <a href="https://github.com/CaminoLSY/Locus/releases"><img src="https://img.shields.io/github/v/release/CaminoLSY/Locus?style=flat-square" alt="Release"></a>
+  <a href="https://github.com/CaminoLSY/Locus-CS-AI/releases"><img src="https://img.shields.io/github/v/release/CaminoLSY/Locus-CS-AI?style=flat-square" alt="Release"></a>
 </p>
 
 <p align="center">
