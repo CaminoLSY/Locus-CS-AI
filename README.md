@@ -23,7 +23,7 @@
 |---|---|---|
 | [controlled_memory_probes](memory_mechanisms/controlled_memory_probes/) | Key-value overwrite (`K=8`, `d=32`, 3 seeds) | Gated linear attention: stale reads `0.442 → 0.047`, recall `0.817 → 0.974` |
 | [logit_lens_and_attention_diagnostics](inference_interventions/logit_lens_and_attention_diagnostics/) | Qwen2.5-0.5B-Instruct (`n=32`, 8 strengths) | Layer-18 steering: `0.531 → 0.906` at `alpha=0.10` (`KL=0.024`), `1.000` at `alpha=0.25` (`KL=0.153`) |
-| [fused_linear_attention_kernel](memory_mechanisms/fused_linear_attention_kernel/) | Fused CUDA GLA kernel (`H=8`, `B∈{1,4,16}`, `T∈{128,512,2048}`, `DK=DV=64`) | Register-resident CUDA state recurrence vs. eager PyTorch, torch.compile, and CUDA Graph; see benchmark below |
+| [fused_linear_attention_kernel](memory_mechanisms/fused_linear_attention_kernel/) | Fused CUDA GLA kernel (`H=8`, `B∈{1,4,16}`, `T∈{128,512,2048}`, `DK=DV=64`) | Fused CUDA vs. CUDA Graph `5.69–14.77×` device-resident (`1.37–3.48×` with H2D/D2H); max abs err `5.96e-7` |
 
 ## Results
 
@@ -53,7 +53,13 @@ Single-kernel GLA forward with the state column held in registers (`DK, DV ∈ {
 ![CUDA GLA kernel pipeline](assets/cuda-kernel-pipeline.svg)
 *Kernel pipeline: `B·H` blocks, `DV` threads per block, state column `s[DK]` in registers, shared-memory broadcast of `q_t, k_t, g_t`, output on the caller's CUDA stream.*
 
-<!-- BENCHMARK_RESULTS: insert final latency/speedup numbers (including speedup_vs_cuda_graph) and figures from the full four-engine run after `--config configs/full.yaml` completes -->
+RTX 4070 SUPER results (`H=8`, `DK=DV=64`, 30 trials per cell): **5.69–14.77× faster than CUDA Graph replay** (and **143.1–454.6× faster than eager PyTorch**) device-resident; **1.37–3.48× faster than CUDA Graph** (**10.8–111.4×** over eager) end-to-end including H2D/D2H copies. `torch.compile` is `unavailable` on this Windows host (no Triton); full tables and raw trials in the [study README](memory_mechanisms/fused_linear_attention_kernel/README.md).
+
+![Latency vs. T](memory_mechanisms/fused_linear_attention_kernel/results/latency_vs_T.png)
+*Kernel latency vs. sequence length `T` across batch sizes (`H = 8`, `DK = DV = 64`); both timing modes reported separately.*
+
+![Speedup summary](memory_mechanisms/fused_linear_attention_kernel/results/speedup_summary.png)
+*Speedup over eager PyTorch and over the launch-controlled CUDA Graph replay baseline.*
 
 All tables (per-seed, scaling, layer-wise): [RESULTS.md](RESULTS.md).
 
@@ -85,4 +91,4 @@ MIT License ([LICENSE](LICENSE)).
 
 ## 中文
 
-键值覆写探针（`K=8, d=32`）：门控线性注意力旧值误读 0.442 → 0.047、召回 0.817 → 0.974；Qwen2.5-0.5B-Instruct（n=32）第 18 层 steering：alpha=0.10 时冲突准确率 0.531 → 0.906（KL 0.024），alpha=0.25 达 1.000（KL 0.153）。融合 CUDA 门控线性注意力核（`DK, DV ∈ {64, 128}`，状态列常驻寄存器，独立动态库经 ctypes 在当前 CUDA 流上启动）：与 PyTorch 参考在 `atol = rtol = 1e-4` 下对齐（实测最大误差 `4.77e-7`），并以 `device_resident` / `end_to_end_h2d_d2h` 两种计时分别对比 `eager_torch`、`torch_compile`、`cuda_graph` 与 `cuda_fused` 四个引擎；CUDA Graph 回放去除逐步启动开销，因此 `cuda_fused` 相对 `cuda_graph` 的加速（`speedup_vs_cuda_graph`）单独衡量状态常驻寄存器的收益，完整数值待基准运行后补入。全表见 [RESULTS.md](RESULTS.md)。
+键值覆写探针（`K=8, d=32`）：门控线性注意力旧值误读 0.442 → 0.047、召回 0.817 → 0.974；Qwen2.5-0.5B-Instruct（n=32）第 18 层 steering：alpha=0.10 时冲突准确率 0.531 → 0.906（KL 0.024），alpha=0.25 达 1.000（KL 0.153）。融合 CUDA 门控线性注意力核（`DK, DV ∈ {64, 128}`，状态列常驻寄存器，独立动态库经 ctypes 在当前 CUDA 流上启动）：与 PyTorch 参考在 `atol = rtol = 1e-4` 下对齐（实测最大误差 `4.77e-7`），并以 `device_resident` / `end_to_end_h2d_d2h` 两种计时分别对比 `eager_torch`、`torch_compile`、`cuda_graph` 与 `cuda_fused` 四个引擎；CUDA Graph 回放去除逐步启动开销，因此 `cuda_fused` 相对 `cuda_graph` 的加速（`speedup_vs_cuda_graph`）单独衡量状态常驻寄存器的收益，RTX 4070 SUPER 实测设备常驻比 CUDA Graph 快 5.69–14.77×、比 eager 快 143.1–454.6×，含 H2D/D2H 往返比 CUDA Graph 快 1.37–3.48×（本机无 Triton，torch.compile 记为不可用）。全表见 [RESULTS.md](RESULTS.md)。

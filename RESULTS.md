@@ -146,7 +146,37 @@ Raw files: `results/final_accuracy.csv`, `results/logit_lens_by_layer.csv`, `res
 
 Protocol: register-resident CUDA kernel vs. eager PyTorch, `torch.compile`, and a CUDA Graph replay baseline (`cuda_graph`: static-buffer eager loop captured once per shape and replayed; launch-controlled comparison that isolates register-resident state) on `H = 8`, `B ∈ {1, 4, 16}`, `T ∈ {128, 512, 2048}`, `DK = DV = 64` (NVIDIA GeForce RTX 4070 SUPER, 5 warmup + 30 timed trials per engine, shape, and timing mode). Two timing modes are reported separately and never combined: `device_resident` (CUDA events, pre-allocated GPU inputs) and `end_to_end_h2d_d2h` (CPU → GPU → CPU round trip, synchronized wall clock). Config: `memory_mechanisms/fused_linear_attention_kernel/configs/full.yaml`.
 
-The benchmark writes `results/benchmark_summary.csv` (including `speedup_vs_eager`, `speedup_vs_torch_compile`, `speedup_vs_cuda_graph`), `results/benchmark_summary.json`, `results/benchmark_trials.csv`, `results/manifest.json`, and the figures `results/latency_vs_T.png` / `results/speedup_summary.png` when run; those full-run outputs are not committed yet. Protocol, correctness tolerances, and commands are in the [kernel study README](memory_mechanisms/fused_linear_attention_kernel/README.md).
+Hardware: NVIDIA GeForce RTX 4070 SUPER, torch `2.13.0+cu126`, `nvcc` `13.3.73`; 5 warmup + 30 trials per cell. All `cuda_fused` and `cuda_graph` rows pass `allclose` at `atol = rtol = 1e-4` (`cuda_fused` max abs error `2.98e-7–5.96e-7`). `torch.compile` rows are `unavailable` (Triton not installed on this host); timings for it are therefore omitted from the tables below.
+
+### Device-resident (`device_resident`: CUDA events, pre-allocated GPU inputs)
+
+| B | T | Eager PyTorch (ms) | CUDA Graph (ms) | Fused CUDA (ms, median [IQR]) | Fused vs. Graph | Fused vs. Eager |
+|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 128 | 35.19 | 0.725 | 0.127 [0.003] | 5.69× | 276.2× |
+| 1 | 512 | 123.55 | 2.887 | 0.317 [0.004] | 9.09× | 389.2× |
+| 1 | 2048 | 507.65 | 12.103 | 1.117 [0.026] | 10.84× | 454.6× |
+| 4 | 128 | 31.72 | 1.834 | 0.222 [0.020] | 8.27× | 143.1× |
+| 4 | 512 | 111.89 | 3.468 | 0.339 [0.006] | 10.24× | 330.4× |
+| 4 | 2048 | 471.50 | 14.839 | 1.748 [0.018] | 8.49× | 269.7× |
+| 16 | 128 | 28.98 | 2.321 | 0.157 [0.012] | 14.77× | 184.3× |
+| 16 | 512 | 123.05 | 6.831 | 0.528 [0.007] | 12.93× | 233.0× |
+| 16 | 2048 | 463.45 | 25.998 | 1.982 [0.041] | 13.11× | 233.8× |
+
+### End-to-end round trip (`end_to_end_h2d_d2h`: CPU → GPU → CPU wall clock)
+
+| B | T | Eager PyTorch (ms) | CUDA Graph (ms) | Fused CUDA (ms, median [IQR]) | Fused vs. Graph | Fused vs. Eager |
+|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 128 | 34.53 | 1.058 | 0.508 [0.031] | 2.08× | 68.0× |
+| 1 | 512 | 126.05 | 3.723 | 1.308 [0.073] | 2.85× | 96.3× |
+| 1 | 2048 | 459.84 | 14.378 | 4.128 [0.982] | 3.48× | 111.4× |
+| 4 | 128 | 29.74 | 3.348 | 2.355 [0.127] | 1.42× | 12.6× |
+| 4 | 512 | 124.74 | 5.936 | 2.583 [0.123] | 2.30× | 48.3× |
+| 4 | 2048 | 477.14 | 22.712 | 9.372 [0.935] | 2.42× | 50.9× |
+| 16 | 128 | 33.38 | 4.260 | 3.103 [0.315] | 1.37× | 10.8× |
+| 16 | 512 | 125.04 | 14.464 | 8.299 [1.183] | 1.74× | 15.1× |
+| 16 | 2048 | 510.44 | 56.834 | 35.213 [3.503] | 1.61× | 14.5× |
+
+Raw files: `memory_mechanisms/fused_linear_attention_kernel/results/benchmark_summary.csv`, `benchmark_summary.json`, `benchmark_trials.csv` (1,620 raw trial rows), `manifest.json` (with `code_pin`); figures `memory_mechanisms/fused_linear_attention_kernel/results/latency_vs_T.png` and `speedup_summary.png`. Protocol and commands: [kernel study README](memory_mechanisms/fused_linear_attention_kernel/README.md).
 
 ## Notes
 

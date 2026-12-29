@@ -1,0 +1,92 @@
+{
+  "study": "fused_linear_attention_kernel",
+  "timestamp_utc": "2026-12-29T08:50:21+00:00",
+  "command": "python -m fused_linear_attention_kernel.benchmark --config configs/full.yaml --output results",
+  "config_file": "memory_mechanisms/fused_linear_attention_kernel/configs/full.yaml",
+  "config": {
+    "seed": 0,
+    "device": "cuda",
+    "grid": {
+      "B": [
+        1,
+        4,
+        16
+      ],
+      "H": [
+        8
+      ],
+      "T": [
+        128,
+        512,
+        2048
+      ],
+      "DK": [
+        64
+      ],
+      "DV": [
+        64
+      ]
+    },
+    "timing": {
+      "warmup": 5,
+      "trials": 30
+    },
+    "methods": [
+      "eager_torch",
+      "torch_compile",
+      "cuda_graph",
+      "cuda_fused"
+    ],
+    "correctness": {
+      "enabled": true,
+      "atol": 0.0001,
+      "rtol": 0.0001
+    },
+    "output_dir": "results",
+    "save_figures": true
+  },
+  "code_pin": {
+    "memory_mechanisms/fused_linear_attention_kernel/configs/full.yaml": "f9230f0c1e6dfc1672048ecdc5f662e89e7c8f2745873e4c48e5ad44eb4a92aa",
+    "memory_mechanisms/fused_linear_attention_kernel/src/fused_linear_attention_kernel/_io.py": "958a00a7ef88dd266ff071e86f6bd87ba6e6c2e729cd5dea8c802059eb3ec4dc",
+    "memory_mechanisms/fused_linear_attention_kernel/src/fused_linear_attention_kernel/benchmark.py": "561fb837ccc784669506859d12a5b8fad0497636c10eb0a4380adb518d205e3f",
+    "memory_mechanisms/fused_linear_attention_kernel/src/fused_linear_attention_kernel/cuda/gla.cu": "f2d6a3fa481853b3a071b630197c9b779ea2e936ef243dfe33ee90557e11c521",
+    "memory_mechanisms/fused_linear_attention_kernel/src/fused_linear_attention_kernel/kernel.py": "614e2e23ff611bc2a5e30ef08bb3f46cb9af222f5790dde3b1c2589ea3882a63",
+    "memory_mechanisms/fused_linear_attention_kernel/src/fused_linear_attention_kernel/reference.py": "6ecf7438b3ea8c7035e8ca0b150c9e75275cb7fc152230237280cd26b3fdc8b9"
+  },
+  "environment": {
+    "gpu_name": "NVIDIA GeForce RTX 4070 SUPER",
+    "compute_capability": [
+      8,
+      9
+    ],
+    "gpu_count": 1,
+    "driver_version": "617.42",
+    "cuda_runtime": "12.6",
+    "torch_version": "2.13.0+cu126",
+    "cudnn_version": 91002,
+    "nvcc_version": "13.3.73",
+    "nvcc_release": "13.3",
+    "nvcc_build": "13.3.73",
+    "gla_cuda_arch": "89",
+    "python_version": "3.14.6",
+    "os": "Windows-11-10.0.26300-SP0",
+    "cpu": "AMD Ryzen 9 5950X 16-Core Processor",
+    "git_commit": "c2107216c0d48fcd924074d28c0f5da2587316d1325b3c85e64cf61d21e4d280",
+    "git_dirty": false
+  },
+  "engines": {
+    "torch_compile": {
+      "backend": "inductor",
+      "granularity": "per_step",
+      "status": "unavailable",
+      "detail": "torch.compile's default Inductor backend needs Triton for CUDA code generation, but triton is not installed in this environment"
+    },
+    "cuda_graph": {
+      "backend": "torch.cuda.CUDAGraph",
+      "granularity": "whole_call_replay",
+      "warmup_runs": 3,
+      "status": "ok",
+      "detail": ""
+    }
+  }
+}

@@ -55,20 +55,41 @@ Configs: `configs/full.yaml` (`H = 8`, `B in {1, 4, 16}`, `T in {128, 512, 2048}
 
 ## Results
 
-<!-- BENCHMARK_RESULTS
-Results from the full run are added after:
+Hardware: NVIDIA GeForce RTX 4070 SUPER (12 GB), PyTorch 2.13.0+cu126, `nvcc` 13.3.73, 5 warmup + 30 timed trials per cell (raw trials in `results/benchmark_trials.csv`, manifest and `code_pin` in `results/manifest.json`). All `cuda_fused` and `cuda_graph` cells matched the PyTorch reference (`allclose=True` at `atol = rtol = 1e-4`); `cuda_fused` max abs error across all 18 cells was `2.98e-7–5.96e-7`. `torch.compile` recorded `unavailable` on this host because Inductor requires Triton for CUDA codegen (not installed here; see manifest for the recorded reason).
 
-    python -m fused_linear_attention_kernel.benchmark --config configs/full.yaml --output results
-
-Planned figures (committed with the full results):
-
-```markdown
 ![Latency vs. sequence length](results/latency_vs_T.png)
-![Speedup summary](results/speedup_summary.png)
-```
+*Latency vs. sequence length `T` for `B ∈ {1, 4, 16}` under both timing modes (median, IQR bands or error bars; `torch.compile` unavailable).*
 
-Report `device_resident` (CUDA events, pre-allocated GPU inputs) and `end_to_end_h2d_d2h` (CPU -> GPU -> CPU round trip, wall clock) separately for the four engines (`eager_torch`, `torch_compile`, `cuda_graph`, `cuda_fused`) from `results/benchmark_summary.csv`, `results/benchmark_trials.csv`, and `results/benchmark_summary.json` (including `speedup_vs_eager`, `speedup_vs_torch_compile`, and `speedup_vs_cuda_graph`).
--->
+![Speedup summary](results/speedup_summary.png)
+*Speedup of `cuda_fused` relative to eager PyTorch and the launch-controlled CUDA Graph baseline across shapes and timing modes.*
+
+### Device-resident (`device_resident`: CUDA events, pre-allocated GPU inputs)
+
+| B | T | Eager PyTorch (ms) | CUDA Graph (ms) | Fused CUDA (ms, median [IQR]) | Fused vs. Graph | Fused vs. Eager |
+|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 128 | 35.19 | 0.725 | 0.127 [0.003] | 5.69× | 276.2× |
+| 1 | 512 | 123.55 | 2.887 | 0.317 [0.004] | 9.09× | 389.2× |
+| 1 | 2048 | 507.65 | 12.103 | 1.117 [0.026] | 10.84× | 454.6× |
+| 4 | 128 | 31.72 | 1.834 | 0.222 [0.020] | 8.27× | 143.1× |
+| 4 | 512 | 111.89 | 3.468 | 0.339 [0.006] | 10.24× | 330.4× |
+| 4 | 2048 | 471.50 | 14.839 | 1.748 [0.018] | 8.49× | 269.7× |
+| 16 | 128 | 28.98 | 2.321 | 0.157 [0.012] | 14.77× | 184.3× |
+| 16 | 512 | 123.05 | 6.831 | 0.528 [0.007] | 12.93× | 233.0× |
+| 16 | 2048 | 463.45 | 25.998 | 1.982 [0.041] | 13.11× | 233.8× |
+
+### End-to-end round trip (`end_to_end_h2d_d2h`: CPU → GPU → CPU wall clock)
+
+| B | T | Eager PyTorch (ms) | CUDA Graph (ms) | Fused CUDA (ms, median [IQR]) | Fused vs. Graph | Fused vs. Eager |
+|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 128 | 34.53 | 1.058 | 0.508 [0.031] | 2.08× | 68.0× |
+| 1 | 512 | 126.05 | 3.723 | 1.308 [0.073] | 2.85× | 96.3× |
+| 1 | 2048 | 459.84 | 14.378 | 4.128 [0.982] | 3.48× | 111.4× |
+| 4 | 128 | 29.74 | 3.348 | 2.355 [0.127] | 1.42× | 12.6× |
+| 4 | 512 | 124.74 | 5.936 | 2.583 [0.123] | 2.30× | 48.3× |
+| 4 | 2048 | 477.14 | 22.712 | 9.372 [0.935] | 2.42× | 50.9× |
+| 16 | 128 | 33.38 | 4.260 | 3.103 [0.315] | 1.37× | 10.8× |
+| 16 | 512 | 125.04 | 14.464 | 8.299 [1.183] | 1.74× | 15.1× |
+| 16 | 2048 | 510.44 | 56.834 | 35.213 [3.503] | 1.61× | 14.5× |
 
 ## Correctness
 
@@ -104,4 +125,4 @@ Requirements: a CUDA-capable GPU with driver support for CUDA 12+ and CUDA Graph
 
 ## 中文摘要
 
-本工作实现门控线性注意力（GLA）递推的单核 CUDA 前向：每个 `(batch, head)` 对应一个 block，`DV` 个线程各持有整列状态 `s[DK]` 并常驻寄存器，状态不落全局内存，读出为线程内点积、无需跨线程规约；共享内存仅用于每步协作加载并广播 `q_t, k_t, g_t`。独立 `.cu` 由 `nvcc -O3` 编译为动态库（默认 `sm_89` + PTX，不加 `--use_fast_math`），经 `ctypes` 在调用方当前 CUDA 流上启动，构建产物缓存在系统临时目录；无 GPU 或无 `nvcc` 时包可正常导入，PyTorch 参考实现用于 CPU 正确性测试与 CI。测试覆盖 `DK, DV ∈ {64, 128}`、`T ∈ {1, 7, 128, 513}`、非连续切片、非默认流、`q` 线性性与 `g=0`/`g=1` 恒等式，以及 `cuda_graph` 基线辅助函数的回放正确性，容差 `atol = rtol = 1e-4`（RTX 4070 SUPER 上实测核函数最大绝对误差 `4.77e-7`，CUDA Graph 回放误差为 0）。基准对比四个引擎：`eager_torch`、`torch_compile`、`cuda_graph` 与 `cuda_fused`；其中 `cuda_graph` 以静态缓冲区捕获 eager 循环并整图回放，去除逐步 Python 与启动开销但保留每步状态全局读写，因此 `cuda_fused` 相对 `cuda_graph` 的加速（`speedup_vs_cuda_graph`）单独衡量状态常驻寄存器的收益。两种计时分开报告：`device_resident`（输入常驻 GPU，CUDA 事件计时）与 `end_to_end_h2d_d2h`（CPU→GPU→CPU 往返加同步，`perf_counter` 计时），并区分解析的中间状态访存量 `2·B·H·T·DK·DV·4` 字节与实测的 `new_pytorch_allocated_bytes`。`torch.compile` 需 Triton，缺失时如实标记为不可用；完整数值待完整基准运行后填入。
+本工作实现门控线性注意力（GLA）递推的单核 CUDA 前向：每个 `(batch, head)` 对应一个 block，`DV` 个线程各持有整列状态 `s[DK]` 并常驻寄存器，状态不落全局内存，读出为线程内点积、无需跨线程规约；共享内存仅用于每步协作加载并广播 `q_t, k_t, g_t`。独立 `.cu` 由 `nvcc -O3` 编译为动态库（默认 `sm_89` + PTX，不加 `--use_fast_math`），经 `ctypes` 在调用方当前 CUDA 流上启动，构建产物缓存在系统临时目录；无 GPU 或无 `nvcc` 时包可正常导入，PyTorch 参考实现用于 CPU 正确性测试与 CI。测试覆盖 `DK, DV ∈ {64, 128}`、`T ∈ {1, 7, 128, 513}`、非连续切片、非默认流、`q` 线性性与 `g=0`/`g=1` 恒等式，以及 `cuda_graph` 基线辅助函数的回放正确性，容差 `atol = rtol = 1e-4`（RTX 4070 SUPER 上实测核函数最大绝对误差 `4.77e-7`，CUDA Graph 回放误差为 0）。基准对比四个引擎：`eager_torch`、`torch_compile`、`cuda_graph` 与 `cuda_fused`；其中 `cuda_graph` 以静态缓冲区捕获 eager 循环并整图回放，去除逐步 Python 与启动开销但保留每步状态全局读写，因此 `cuda_fused` 相对 `cuda_graph` 的加速（`speedup_vs_cuda_graph`）单独衡量状态常驻寄存器的收益。两种计时分开报告：`device_resident`（输入常驻 GPU，CUDA 事件计时）与 `end_to_end_h2d_d2h`（CPU→GPU→CPU 往返加同步，`perf_counter` 计时），并区分解析的中间状态访存量 `2·B·H·T·DK·DV·4` 字节与实测的 `new_pytorch_allocated_bytes`。`torch.compile` 需 Triton，缺失时如实标记为不可用；RTX 4070 SUPER 实测（9 个形状全部对齐，最大误差 5.96e-7）：设备常驻下融合 CUDA 比 CUDA Graph 快 5.69–14.77×、比 eager 快 143.1–454.6×；含 H2D/D2H 往返下比 CUDA Graph 快 1.37–3.48×、比 eager 快 10.8–111.4×；torch.compile 因本机无 Triton 记为不可用。
